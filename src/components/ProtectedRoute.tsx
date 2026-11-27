@@ -16,9 +16,10 @@ export default function ProtectedRoute({ children }: { children: ReactNode }) {
       router.replace('/login');
       return;
     }
-    // Redirect admins away from client-only pages to admin panel
-    if (isAdmin && (pathname === '/dashboard' || pathname === '/dashboard/leads' || pathname === '/dashboard/visits')) {
-      router.replace('/dashboard/admin');
+    // Block non-admins from accessing platform admin routes
+    if (!isAdmin && pathname.startsWith('/dashboard/admin')) {
+      router.replace('/dashboard');
+      return;
     }
   }, [user, isAdmin, loading, router, pathname]);
 

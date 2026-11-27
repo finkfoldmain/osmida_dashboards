@@ -8,7 +8,7 @@ import Badge from '@/components/Badge';
 import { maskPhone, formatBudgetRange, timeAgo, formatDateTime } from '@/lib/format';
 import {
   ArrowLeft, Users, Flame, Trophy, CalendarCheck, Loader2,
-  UserCheck, Building, MapPin, Clock, Pencil, Trash2, X, Check, KeyRound, Power,
+  UserCheck, Building, MapPin, Clock, Pencil, Trash2, X, Check, KeyRound, Power, Eye,
 } from 'lucide-react';
 
 interface ClientData {
@@ -33,7 +33,7 @@ interface ClientData {
 
 export default function AdminClientView() {
   const { clientId } = useParams<{ clientId: string }>();
-  const { isAdmin, session } = useAuth();
+  const { isAdmin, session, impersonateClient } = useAuth();
   const router = useRouter();
   const [data, setData] = useState<ClientData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -168,9 +168,25 @@ export default function AdminClientView() {
             </span>
           </div>
         </div>
-        <div className="flex items-center gap-2 mt-4 sm:mt-0">
+        <div className="flex items-center gap-2 mt-4 sm:mt-0 flex-wrap">
+          <button
+            onClick={async () => {
+              await impersonateClient({
+                id: client.id,
+                name: client.name,
+                city: client.city,
+                active: client.active,
+                created_at: client.created_at,
+              });
+              router.push('/dashboard');
+            }}
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-accent hover:bg-accent/90 text-white rounded-lg text-xs font-bold transition-all shadow-md shadow-accent/20 cursor-pointer"
+          >
+            <Eye className="w-3.5 h-3.5" />
+            <span>Impersonate Dashboard</span>
+          </button>
           <button onClick={openEditModal}
-            className="flex items-center gap-1.5 px-3 py-2 bg-accent/10 text-accent rounded-lg text-xs font-medium hover:bg-accent/20 transition-colors">
+            className="flex items-center gap-1.5 px-3 py-2 bg-accent/10 text-accent rounded-lg text-xs font-medium hover:bg-accent/20 transition-colors cursor-pointer">
             <Pencil className="w-3.5 h-3.5" /> Edit
           </button>
           <button onClick={handleToggleActive} disabled={saving}

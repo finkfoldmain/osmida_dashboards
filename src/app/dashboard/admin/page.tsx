@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
+import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import {
   ShieldCheck,
@@ -16,6 +17,7 @@ import {
   Flame,
   CalendarCheck,
   BarChart3,
+  Eye,
 } from 'lucide-react';
 import MetricCard from '@/components/MetricCard';
 import { formatDate } from '@/lib/format';
@@ -46,13 +48,23 @@ interface Totals {
 }
 
 export default function AdminPage() {
-  const { isAdmin, session } = useAuth();
+  const router = useRouter();
+  const { isAdmin, session, impersonateClient, isImpersonating, stopImpersonating } = useAuth();
   const [tab, setTab] = useState<'overview' | 'onboard'>('overview');
 
   // Overview state
   const [clients, setClients] = useState<ClientRow[]>([]);
   const [totals, setTotals] = useState<Totals | null>(null);
   const [overviewLoading, setOverviewLoading] = useState(true);
+
+  // Clear any leftover impersonation state when on master admin panel
+  useEffect(() => {
+    if (isImpersonating) {
+      if (typeof window !== 'undefined') {
+        sessionStorage.removeItem('osmida_impersonate_client');
+      }
+    }
+  }, [isImpersonating]);
 
   // Onboard form state
   const [companyName, setCompanyName] = useState('');
@@ -104,7 +116,7 @@ export default function AdminPage() {
         <div className="text-center">
           <ShieldCheck className="w-12 h-12 text-text-muted mx-auto mb-3" />
           <p className="text-text-primary font-medium">Admin Access Required</p>
-          <p className="text-sm text-text-muted mt-1">This page is only accessible to Finkfold administrators.</p>
+          <p className="text-sm text-text-muted mt-1">This page is only accessible to Osmida AI platform administrators.</p>
         </div>
       </div>
     );
@@ -228,10 +240,19 @@ export default function AdminPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border">
-                      {clients.filter(c => c.name !== 'Finkfold (Admin)').map((c) => (
+                      {clients.length === 0 ? (
+                        <tr>
+                          <td colSpan={9} className="px-4 py-8 text-center text-text-muted">
+                            <Building2 className="w-8 h-8 mx-auto mb-2 opacity-30 text-accent" />
+                            <p className="font-medium text-text-secondary">No clients found in database</p>
+                            <p className="text-xs text-text-muted mt-1">Switch to the &quot;Onboard Client&quot; tab above to register your first builder.</p>
+                          </td>
+                        </tr>
+                      ) : (
+                        clients.map((c) => (
                         <tr key={c.id} className="hover:bg-secondary/50 transition-colors">
                           <td className="px-4 py-3 font-medium text-text-primary">
-                            <Link href={`/dashboard/admin/client/${c.id}`} className="hover:text-accent transition-colors">{c.name}</Link>
+                            <Link href={`/dashboard/admin/client/${c.id}`} className="hover:text-accent transition-colors font-bold">{c.name}</Link>
                           </td>
                           <td className="px-4 py-3 text-text-secondary hidden sm:table-cell">{c.city || '—'}</td>
                           <td className="px-4 py-3 text-center text-text-primary font-semibold">{c.total_leads}</td>
@@ -249,13 +270,35 @@ export default function AdminPage() {
                             </span>
                           </td>
                           <td className="px-4 py-3 text-center">
-                            <Link href={`/dashboard/admin/client/${c.id}`}
-                              className="text-xs text-accent hover:text-accent/80 font-medium transition-colors">
-                              View →
-                            </Link>
+                            <div className="flex items-center justify-center gap-2">
+                              <button
+                                onClick={async () => {
+                                  await impersonateClient({
+                                    id: c.id,
+                                    name: c.name,
+                                    city: c.city,
+                                    active: c.active,
+                                    created_at: c.created_at,
+                                  });
+                                  router.push('/dashboard');
+                                }}
+                                title="Login and view dashboard as this client"
+                                className="text-xs text-white bg-accent hover:bg-accent/90 font-bold transition-all flex items-center gap-1.5 px-3 py-1.5 rounded-lg shadow-sm cursor-pointer"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                <span>Impersonate</span>
+                              </button>
+                              <Link
+                                href={`/dashboard/admin/client/${c.id}`}
+                                className="text-xs text-text-muted hover:text-accent font-medium transition-colors"
+                              >
+                                Manage →
+                              </Link>
+                            </div>
                           </td>
                         </tr>
-                      ))}
+                        ))
+                      )}
                     </tbody>
                   </table>
                 </div>

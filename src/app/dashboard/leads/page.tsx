@@ -4,9 +4,11 @@ import { useEffect, useState, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
 import Badge from '@/components/Badge';
 import { maskPhone, formatBudgetRange, timeAgo } from '@/lib/format';
-import { Search, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Search, ChevronLeft, ChevronRight, Download, Loader2, X, User, Building2 } from 'lucide-react';
 import Link from 'next/link';
 import type { Lead } from '@/types';
+import { logAuditEvent } from '@/lib/audit';
+import { useAuth } from '@/context/AuthContext';
 
 const PAGE_SIZE = 25;
 
@@ -15,6 +17,7 @@ const STAGE_OPTIONS = ['all', 'new', 'qualifying', 'visit_booked', 'won', 'lost'
 const SOURCE_OPTIONS = ['all', 'facebook_ads', 'google_ads', 'website', 'whatsapp', 'voice'] as const;
 
 export default function LeadsPage() {
+  const { userRole, agentId, propertyId, client } = useAuth();
   const [leads, setLeads] = useState<Lead[]>([]);
   const [loading, setLoading] = useState(true);
   const [total, setTotal] = useState(0);
@@ -25,14 +28,61 @@ export default function LeadsPage() {
   const [scoreFilter, setScoreFilter] = useState<string>('all');
   const [stageFilter, setStageFilter] = useState<string>('all');
   const [sourceFilter, setSourceFilter] = useState<string>('all');
+  const [agentFilter, setAgentFilter] = useState<string>('all');
+  const [ventureFilter, setVentureFilter] = useState<string>('all');
+  const [agentsList, setAgentsList] = useState<{ id: string; name: string }[]>([]);
+  const [venturesList, setVenturesList] = useState<{ id: string; title: string }[]>([]);
+
+  // Fetch agents and ventures for owner/manager filters
+  useEffect(() => {
+    if (client?.id) {
+      // Fetch ventures
+      supabase
+        .from('re_properties')
+        .select('id, title')
+        .eq('client_id', client.id)
+        .order('title')
+        .then(({ data }) => {
+          if (data) setVenturesList(data);
+        });
+
+      // Fetch agents
+      if (userRole !== 'agent') {
+        supabase
+          .from('re_agents')
+          .select('id, name')
+          .eq('client_id', client.id)
+          .order('name')
+          .then(({ data }) => {
+            if (data) setAgentsList(data);
+          });
+      }
+    }
+  }, [client?.id, userRole]);
 
   const fetchLeads = useCallback(async () => {
+    if (!client?.id) return;
     setLoading(true);
     let query = supabase
       .from('re_buyer_leads')
       .select('*, re_agents(name)', { count: 'exact' })
+      .eq('client_id', client.id)
       .order('created_at', { ascending: false })
       .range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1);
+
+    // Scoped queries: if agent, strictly limit to their assigned leads
+    if (userRole === 'agent' && agentId) {
+      query = query.eq('agent_id', agentId);
+    } else if (agentFilter !== 'all') {
+      query = query.eq('agent_id', agentFilter);
+    }
+
+    // Scoped queries: if project manager, strictly limit to their venture
+    if (propertyId) {
+      query = query.eq('property_id', propertyId);
+    } else if (ventureFilter !== 'all') {
+      query = query.eq('property_id', ventureFilter);
+    }
 
     if (scoreFilter !== 'all') query = query.eq('lead_score', scoreFilter);
     if (stageFilter !== 'all') query = query.eq('stage', stageFilter);
@@ -53,7 +103,7 @@ export default function LeadsPage() {
     }
     setTotal(count ?? 0);
     setLoading(false);
-  }, [page, scoreFilter, stageFilter, sourceFilter, search]);
+  }, [client?.id, page, scoreFilter, stageFilter, sourceFilter, agentFilter, ventureFilter, search, userRole, agentId, propertyId]);
 
   useEffect(() => {
     fetchLeads();
@@ -64,7 +114,10 @@ export default function LeadsPage() {
     setPage(0);
   }, [scoreFilter, stageFilter, sourceFilter, search]);
 
-  // Realtime: prepend new leads
+  const [exporting, setExporting] = useState(false);
+  const [newLeadToast, setNewLeadToast] = useState<{ id: string; name: string; score: string | null } | null>(null);
+
+  // Realtime: prepend new leads and trigger toast
   useEffect(() => {
     const channel = supabase
       .channel('leads-list')
@@ -72,10 +125,24 @@ export default function LeadsPage() {
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 're_buyer_leads' },
         (payload) => {
+          const newLead = payload.new as Lead;
+          // Scoping guards: do not pop up leads that belong to other agents or ventures
+          if (newLead.client_id && client?.id && newLead.client_id !== client.id) return;
+          if (userRole === 'agent' && agentId && newLead.agent_id !== agentId) return;
+          if (propertyId && newLead.property_id !== propertyId) return;
+
           if (page === 0) {
-            setLeads((prev) => [payload.new as Lead, ...prev.slice(0, PAGE_SIZE - 1)]);
+            setLeads((prev) => [newLead, ...prev.slice(0, PAGE_SIZE - 1)]);
             setTotal((prev) => prev + 1);
           }
+          setNewLeadToast({
+            id: newLead.id,
+            name: newLead.name || 'New Customer',
+            score: newLead.lead_score,
+          });
+          setTimeout(() => {
+            setNewLeadToast(null);
+          }, 8000);
         }
       )
       .subscribe();
@@ -85,14 +152,158 @@ export default function LeadsPage() {
     };
   }, [page]);
 
+  const handleExportCSV = async () => {
+    if (!client?.id) return;
+    try {
+      setExporting(true);
+      let query = supabase
+        .from('re_buyer_leads')
+        .select('*, re_agents(name)')
+        .eq('client_id', client.id)
+        .order('created_at', { ascending: false });
+
+      if (userRole === 'agent' && agentId) {
+        query = query.eq('agent_id', agentId);
+      } else if (agentFilter !== 'all') {
+        query = query.eq('agent_id', agentFilter);
+      }
+
+      // Scoped export: if project manager, strictly export their venture
+      if (propertyId) {
+        query = query.eq('property_id', propertyId);
+      } else if (ventureFilter !== 'all') {
+        query = query.eq('property_id', ventureFilter);
+      }
+
+      if (scoreFilter !== 'all') query = query.eq('lead_score', scoreFilter);
+      if (stageFilter !== 'all') query = query.eq('stage', stageFilter);
+      if (sourceFilter !== 'all') query = query.eq('source', sourceFilter);
+      if (search.trim()) {
+        query = query.or(`name.ilike.%${search.trim()}%,phone.ilike.%${search.trim()}%`);
+      }
+
+      const { data, error } = await query;
+      if (error || !data) throw error;
+
+      const headers = [
+        'ID',
+        'Customer Name',
+        'Phone Number',
+        'Lead Score',
+        'Stage',
+        'Property Interest',
+        'Budget Min',
+        'Budget Max',
+        'Preferred Areas',
+        'Purpose',
+        'Language',
+        'Source',
+        'Assigned Agent',
+        'Bot Paused',
+        'Created Date',
+        'Last Inbound',
+      ];
+
+      const csvRows = [
+        headers.join(','),
+        ...data.map((l: any) => {
+          const agentName = l.re_agents?.name || '';
+          const areas = Array.isArray(l.preferred_areas) ? l.preferred_areas.join('; ') : '';
+          return [
+            `"${l.id || ''}"`,
+            `"${(l.name || '').replace(/"/g, '""')}"`,
+            `"${l.phone || ''}"`,
+            `"${l.lead_score || ''}"`,
+            `"${l.stage || ''}"`,
+            `"${(l.property_type_interest || '').replace(/"/g, '""')}"`,
+            l.budget_min || '',
+            l.budget_max || '',
+            `"${areas.replace(/"/g, '""')}"`,
+            `"${l.purpose || ''}"`,
+            `"${l.language || ''}"`,
+            `"${l.source || ''}"`,
+            `"${agentName.replace(/"/g, '""')}"`,
+            l.bot_paused ? 'Yes' : 'No',
+            `"${l.created_at || ''}"`,
+            `"${l.last_inbound_at || ''}"`,
+          ].join(',');
+        }),
+      ];
+
+      const blob = new Blob([csvRows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', `leads_export_${new Date().toISOString().slice(0, 10)}.csv`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+
+      await logAuditEvent({
+        action: 'lead_exported',
+        entityType: 'lead',
+        metadata: {
+          total_exported: data.length,
+          filters: { score: scoreFilter, stage: stageFilter, source: sourceFilter, search: search.trim() },
+        },
+      });
+    } catch (err) {
+      console.error('Export failed:', err);
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const totalPages = Math.ceil(total / PAGE_SIZE);
 
   return (
     <div className="space-y-4 sm:space-y-6 max-w-7xl">
-      <div>
-        <h1 className="text-lg sm:text-xl md:text-2xl font-bold text-text-primary">Leads</h1>
-        <p className="text-xs sm:text-sm text-text-muted">{total} total leads</p>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <h1 className="text-lg sm:text-xl md:text-2xl font-bold text-text-primary">Leads</h1>
+          <p className="text-xs sm:text-sm text-text-muted">{total} total leads</p>
+        </div>
+
+        <button
+          onClick={handleExportCSV}
+          disabled={exporting || total === 0}
+          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-secondary hover:bg-card border border-border text-xs sm:text-sm font-medium text-text-primary transition-colors disabled:opacity-50 self-start sm:self-auto shadow-sm"
+          title="Export filtered leads to Excel / CSV"
+        >
+          {exporting ? (
+            <Loader2 className="w-4 h-4 animate-spin text-accent" />
+          ) : (
+            <Download className="w-4 h-4 text-accent" />
+          )}
+          <span>{exporting ? 'Exporting...' : 'Export to CSV'}</span>
+        </button>
       </div>
+
+      {/* Realtime Lead Alert Banner */}
+      {newLeadToast && (
+        <div className="flex items-center justify-between p-3 sm:p-3.5 rounded-xl bg-accent/10 border border-accent/30 text-accent animate-in fade-in slide-in-from-top-2 duration-300">
+          <div className="flex items-center gap-2.5">
+            <span className="relative flex h-2.5 w-2.5">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-accent opacity-75"></span>
+              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-accent"></span>
+            </span>
+            <span className="text-xs sm:text-sm font-medium">
+              ⚡ New WhatsApp Lead Captured:{' '}
+              <Link href={`/dashboard/leads/${newLeadToast.id}`} className="font-bold underline">
+                {newLeadToast.name}
+              </Link>
+              {newLeadToast.score && ` (${newLeadToast.score.toUpperCase()})`}
+            </span>
+          </div>
+          <button
+            onClick={() => setNewLeadToast(null)}
+            className="text-text-muted hover:text-text-primary p-1"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Filters */}
       <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2 sm:gap-3 items-stretch sm:items-center">
@@ -137,6 +348,50 @@ export default function LeadsPage() {
               <option key={s} value={s}>{s === 'all' ? 'All Sources' : s.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())}</option>
             ))}
           </select>
+
+          {/* Owner / General Manager: Filter by Venture */}
+          {!propertyId && venturesList.length > 0 && (
+            <select
+              value={ventureFilter}
+              onChange={(e) => setVentureFilter(e.target.value)}
+              className="bg-card border border-border rounded-lg px-3 py-2.5 sm:py-2 text-sm text-text-secondary focus:outline-none focus:border-accent shrink-0"
+            >
+              <option value="all">All Ventures</option>
+              {venturesList.map((v) => (
+                <option key={v.id} value={v.id}>{v.title}</option>
+              ))}
+            </select>
+          )}
+
+          {/* Project Manager: Locked Venture Indicator */}
+          {propertyId && (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-saffron/10 border border-saffron/30 text-xs font-semibold text-saffron shrink-0">
+              <Building2 className="w-3.5 h-3.5" />
+              {venturesList.find((v) => v.id === propertyId)?.title || 'Assigned Project'}
+            </span>
+          )}
+
+          {/* Owner / Manager: Filter by Agent */}
+          {userRole !== 'agent' && agentsList.length > 0 && (
+            <select
+              value={agentFilter}
+              onChange={(e) => setAgentFilter(e.target.value)}
+              className="bg-card border border-border rounded-lg px-3 py-2.5 sm:py-2 text-sm text-text-secondary focus:outline-none focus:border-accent shrink-0"
+            >
+              <option value="all">All Agents</option>
+              {agentsList.map((a) => (
+                <option key={a.id} value={a.id}>{a.name}</option>
+              ))}
+            </select>
+          )}
+
+          {/* Ground Agent: Indicator */}
+          {userRole === 'agent' && (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-accent/10 border border-accent/20 text-xs font-medium text-accent shrink-0">
+              <User className="w-3.5 h-3.5" />
+              My Assigned Leads
+            </span>
+          )}
         </div>
       </div>
 

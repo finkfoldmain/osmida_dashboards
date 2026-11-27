@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { supabaseAdmin } from '@/lib/supabase-admin';
+import { createClient } from '@supabase/supabase-js';
+import { getSupabaseAdmin } from '@/lib/supabase-admin';
 import { verifyAdmin } from '@/lib/verify-admin';
 
 export async function GET(req: NextRequest) {
@@ -8,38 +9,79 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
   }
 
+  const db = getSupabaseAdmin(req);
+  const anonDb = createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL || '',
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || ''
+  );
+
   try {
-    // Get all clients
-    const { data: clients } = await supabaseAdmin
-      .from('ff_clients')
+    // 1. Get all clients from osmida_clients (fallback to ff_clients or anonDb)
+    let clientsRes = await db
+      .from('osmida_clients')
       .select('id, name, city, active, created_at')
       .order('created_at', { ascending: false });
 
-    if (!clients) {
-      return NextResponse.json({ clients: [], stats: [] });
+    if (!clientsRes.data || clientsRes.data.length === 0) {
+      const anonRes = await anonDb
+        .from('osmida_clients')
+        .select('id, name, city, active, created_at')
+        .order('created_at', { ascending: false });
+      if (anonRes.data && anonRes.data.length > 0) {
+        clientsRes = anonRes;
+      } else {
+        clientsRes = await db
+          .from('ff_clients')
+          .select('id, name, city, active, created_at')
+          .order('created_at', { ascending: false });
+      }
     }
 
-    // Get lead counts per client
-    const { data: leadCounts } = await supabaseAdmin
+    const clients = clientsRes.data || [];
+
+    // 2. Get lead counts per client
+    let { data: leadCounts } = await db
       .from('re_buyer_leads')
       .select('client_id');
 
-    // Get hot lead counts per client
-    const { data: hotLeads } = await supabaseAdmin
+    if (!leadCounts || leadCounts.length === 0) {
+      const { data: anonLeads } = await anonDb.from('re_buyer_leads').select('client_id');
+      if (anonLeads && anonLeads.length > 0) leadCounts = anonLeads;
+    }
+
+    // 3. Get hot lead counts per client
+    let { data: hotLeads } = await db
       .from('re_buyer_leads')
       .select('client_id')
       .eq('lead_score', 'hot');
 
-    // Get visit counts per client
-    const { data: visitCounts } = await supabaseAdmin
+    if (!hotLeads || hotLeads.length === 0) {
+      const { data: anonHot } = await anonDb.from('re_buyer_leads').select('client_id').eq('lead_score', 'hot');
+      if (anonHot && anonHot.length > 0) hotLeads = anonHot;
+    }
+
+    // 4. Get visit counts per client
+    let { data: visitCounts } = await db
       .from('re_site_visits')
       .select('client_id');
 
-    // Get user counts per client
-    const { data: userCounts } = await supabaseAdmin
-      .from('ff_client_users')
-      .select('client_id')
-      .neq('role', 'finkfold_admin');
+    if (!visitCounts || visitCounts.length === 0) {
+      const { data: anonVisits } = await anonDb.from('re_site_visits').select('client_id');
+      if (anonVisits && anonVisits.length > 0) visitCounts = anonVisits;
+    }
+
+    // 5. Get user counts per client
+    let userCountsRes = await db
+      .from('osmida_client_users')
+      .select('client_id');
+
+    if (userCountsRes.error || !userCountsRes.data || userCountsRes.data.length === 0) {
+      userCountsRes = await db
+        .from('ff_client_users')
+        .select('client_id');
+    }
+
+    const userCounts = userCountsRes.data || [];
 
     // Aggregate
     const countBy = (arr: { client_id: string }[] | null, clientId: string) =>
@@ -63,8 +105,8 @@ export async function GET(req: NextRequest) {
     };
 
     return NextResponse.json({ clients: enriched, totals });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Unknown error';
-    return NextResponse.json({ error: message }, { status: 500 });
+  } catch (err: any) {
+    console.error('Admin overview API error:', err);
+    return NextResponse.json({ error: err.message || 'Unknown error' }, { status: 500 });
   }
 }

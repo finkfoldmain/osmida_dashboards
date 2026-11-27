@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { supabaseAdmin } from '@/lib/supabase-admin';
+import { getSupabaseAdmin } from '@/lib/supabase-admin';
 import { verifyAdmin } from '@/lib/verify-admin';
+import { logAuditEvent } from '@/lib/audit';
 
 // DELETE — deactivate or delete a client
 export async function DELETE(req: NextRequest, { params }: { params: Promise<{ clientId: string }> }) {
@@ -10,33 +11,70 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ c
   const { clientId } = await params;
   const { searchParams } = new URL(req.url);
   const hard = searchParams.get('hard') === 'true';
+  const db = getSupabaseAdmin(req);
 
   try {
     if (hard) {
-      // Hard delete: remove user mappings, auth users, then client
-      const { data: users } = await supabaseAdmin
-        .from('ff_client_users')
+      // Find users to delete
+      let usersRes = await db
+        .from('osmida_client_users')
         .select('user_id')
         .eq('client_id', clientId)
-        .neq('role', 'finkfold_admin');
+        .neq('role', 'finkfold_admin')
+        .neq('role', 'osmida_admin');
 
-      // Delete auth users
-      if (users) {
+      if (!usersRes.data || usersRes.data.length === 0) {
+        usersRes = await db
+          .from('ff_client_users')
+          .select('user_id')
+          .eq('client_id', clientId)
+          .neq('role', 'finkfold_admin')
+          .neq('role', 'osmida_admin');
+      }
+
+      const users = usersRes.data || [];
+      const hasServiceRole = !!process.env.SUPABASE_SERVICE_ROLE_KEY && process.env.SUPABASE_SERVICE_ROLE_KEY !== 'paste_your_service_role_key_here';
+
+      if (hasServiceRole && db.auth?.admin?.deleteUser) {
         for (const u of users) {
-          await supabaseAdmin.auth.admin.deleteUser(u.user_id);
+          try {
+            await db.auth.admin.deleteUser(u.user_id);
+          } catch {}
         }
       }
 
-      // Delete related data
-      await supabaseAdmin.from('ff_client_users').delete().eq('client_id', clientId).neq('role', 'finkfold_admin');
-      await supabaseAdmin.from('re_agents').delete().eq('client_id', clientId);
-      await supabaseAdmin.from('re_properties').delete().eq('client_id', clientId);
-      await supabaseAdmin.from('ff_clients').delete().eq('id', clientId);
+      // Delete related operational data
+      await db.from('osmida_client_users').delete().eq('client_id', clientId);
+      await db.from('ff_client_users').delete().eq('client_id', clientId);
+      await db.from('re_agents').delete().eq('client_id', clientId);
+      await db.from('re_properties').delete().eq('client_id', clientId);
+      await db.from('re_buyer_leads').delete().eq('client_id', clientId);
+      await db.from('re_site_visits').delete().eq('client_id', clientId);
+      await db.from('osmida_clients').delete().eq('id', clientId);
+      await db.from('ff_clients').delete().eq('id', clientId);
+
+      await logAuditEvent({
+        clientId,
+        action: 'client_deleted',
+        entityType: 'client',
+        entityId: clientId,
+        metadata: { admin_id: adminUserId, hard: true },
+      });
 
       return NextResponse.json({ success: true, action: 'deleted' });
     } else {
-      // Soft delete: just deactivate
-      await supabaseAdmin.from('ff_clients').update({ active: false }).eq('id', clientId);
+      // Soft delete: toggle active false
+      await db.from('osmida_clients').update({ active: false }).eq('id', clientId);
+      await db.from('ff_clients').update({ active: false }).eq('id', clientId);
+
+      await logAuditEvent({
+        clientId,
+        action: 'client_deactivated',
+        entityType: 'client',
+        entityId: clientId,
+        metadata: { admin_id: adminUserId },
+      });
+
       return NextResponse.json({ success: true, action: 'deactivated' });
     }
   } catch (err) {
@@ -44,71 +82,77 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ c
   }
 }
 
-// PATCH — update client details
+// PATCH — update client details or reset credentials
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ clientId: string }> }) {
   const adminUserId = await verifyAdmin(req);
   if (!adminUserId) return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
 
   const { clientId } = await params;
   const body = await req.json();
+  const db = getSupabaseAdmin(req);
 
   try {
     const updates: Record<string, unknown> = {};
     if (body.name !== undefined) updates.name = body.name.trim();
-    if (body.city !== undefined) updates.city = body.city.trim() || null;
+    if (body.city !== undefined) updates.city = body.city?.trim() || null;
     if (body.active !== undefined) updates.active = body.active;
     if (body.whatsapp_phone_number_id !== undefined) updates.whatsapp_phone_number_id = body.whatsapp_phone_number_id.trim();
+    if (body.ai_bot_active !== undefined) updates.ai_bot_active = body.ai_bot_active;
 
     if (Object.keys(updates).length > 0) {
-      const { error } = await supabaseAdmin.from('ff_clients').update(updates).eq('id', clientId);
-      if (error) throw new Error(error.message);
-    }
-
-    // Handle agents update if provided
-    if (body.agents !== undefined) {
-      // Delete existing and re-insert
-      await supabaseAdmin.from('re_agents').delete().eq('client_id', clientId);
-      const agentRows = body.agents
-        .filter((a: { name: string }) => a.name?.trim())
-        .map((a: { name: string }) => ({ name: a.name.trim(), client_id: clientId }));
-      if (agentRows.length > 0) {
-        await supabaseAdmin.from('re_agents').insert(agentRows);
-      }
-    }
-
-    // Handle properties update if provided
-    if (body.properties !== undefined) {
-      await supabaseAdmin.from('re_properties').delete().eq('client_id', clientId);
-      const propRows = body.properties
-        .filter((p: { title: string }) => p.title?.trim())
-        .map((p: { title: string; area?: string; bhk_config?: string }) => ({
-          title: p.title.trim(),
-          area: p.area?.trim() || null,
-          bhk_config: p.bhk_config?.trim() || null,
-          client_id: clientId,
-        }));
-      if (propRows.length > 0) {
-        await supabaseAdmin.from('re_properties').insert(propRows);
+      const { error: err1 } = await db.from('osmida_clients').update(updates).eq('id', clientId);
+      if (err1) {
+        await db.from('ff_clients').update(updates).eq('id', clientId);
       }
     }
 
     // Reset password if provided
     if (body.newPassword) {
-      const { data: users } = await supabaseAdmin
-        .from('ff_client_users')
+      let userRes = await db
+        .from('osmida_client_users')
         .select('user_id')
         .eq('client_id', clientId)
         .neq('role', 'finkfold_admin')
+        .neq('role', 'osmida_admin')
         .limit(1)
         .maybeSingle();
 
-      if (users?.user_id) {
-        const { error } = await supabaseAdmin.auth.admin.updateUserById(users.user_id, {
-          password: body.newPassword,
-        });
-        if (error) throw new Error(`Password reset failed: ${error.message}`);
+      if (!userRes.data) {
+        userRes = await db
+          .from('ff_client_users')
+          .select('user_id')
+          .eq('client_id', clientId)
+          .neq('role', 'finkfold_admin')
+          .neq('role', 'osmida_admin')
+          .limit(1)
+          .maybeSingle();
+      }
+
+      if (userRes?.data?.user_id) {
+        const targetUserId = userRes.data.user_id;
+        const hasServiceRole = !!process.env.SUPABASE_SERVICE_ROLE_KEY && process.env.SUPABASE_SERVICE_ROLE_KEY !== 'paste_your_service_role_key_here';
+
+        if (hasServiceRole && db.auth?.admin?.updateUserById) {
+          const { error } = await db.auth.admin.updateUserById(targetUserId, {
+            password: body.newPassword,
+          });
+          if (error) throw new Error(`Password reset failed: ${error.message}`);
+        } else {
+          // If no service_role key, notify admin clearly
+          return NextResponse.json({
+            error: 'Direct backend password reset requires SUPABASE_SERVICE_ROLE_KEY in .env.local. The client can also use "Forgot Password?" on the login page.',
+          }, { status: 400 });
+        }
       }
     }
+
+    await logAuditEvent({
+      clientId,
+      action: 'client_updated',
+      entityType: 'client',
+      entityId: clientId,
+      metadata: { admin_id: adminUserId, updates: Object.keys(updates) },
+    });
 
     return NextResponse.json({ success: true });
   } catch (err) {

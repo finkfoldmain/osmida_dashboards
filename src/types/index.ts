@@ -21,8 +21,10 @@ export interface Lead {
   bot_paused: boolean;
   opted_out: boolean;
   drip_step: number | null;
+  property_id?: string | null;
   // Joined fields
   agent_name?: string;
+  property_title?: string;
 }
 
 export interface Conversation {
@@ -33,8 +35,11 @@ export interface Conversation {
 }
 
 export interface ChatMessage {
-  role: 'user' | 'assistant';
+  role: 'user' | 'assistant' | 'agent';
   content: string;
+  sender_type?: 'buyer' | 'ai_bot' | 'human_agent';
+  timestamp?: string;
+  template_name?: string;
 }
 
 export interface SiteVisit {
@@ -44,7 +49,7 @@ export interface SiteVisit {
   property_id: string | null;
   agent_id: string | null;
   scheduled_at: string;
-  status: 'scheduled' | 'completed' | 'cancelled' | 'no_show';
+  status: 'scheduled' | 'confirmed' | 'completed' | 'cancelled' | 'no_show';
   notes: string | null;
   feedback: string | null;
   // Joined
@@ -59,6 +64,7 @@ export interface Client {
   city: string | null;
   active: boolean;
   created_at: string;
+  ai_bot_active?: boolean;
 }
 
 export interface Agent {
@@ -113,4 +119,16 @@ export interface VisitsOverTime {
   day: string;
   booked: number;
   completed: number;
+}
+
+export interface AuditLog {
+  id: string;
+  client_id: string;
+  user_id: string | null;
+  action: 'bot_paused' | 'bot_resumed' | 'lead_exported' | 'stage_updated' | 'agent_assigned' | string;
+  entity_type: 'lead' | 'client' | 'visit' | 'property' | string;
+  entity_id: string | null;
+  metadata?: Record<string, any>;
+  ip_address?: string | null;
+  created_at: string;
 }

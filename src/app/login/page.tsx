@@ -6,9 +6,11 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { Loader2, AlertCircle, Check, ArrowLeft } from 'lucide-react';
 import Image from 'next/image';
+import Link from 'next/link';
+import OsmidaBrand from '@/components/OsmidaBrand';
 
 export default function LoginPage() {
-  const { user, loading } = useAuth();
+  const { user, isAdmin, loading } = useAuth();
   const router = useRouter();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -19,9 +21,13 @@ export default function LoginPage() {
 
   useEffect(() => {
     if (!loading && user) {
-      router.replace('/dashboard');
+      if (isAdmin) {
+        router.replace('/dashboard/admin');
+      } else {
+        router.replace('/dashboard');
+      }
     }
-  }, [user, loading, router]);
+  }, [user, isAdmin, loading, router]);
 
   if (loading) {
     return (
@@ -36,7 +42,7 @@ export default function LoginPage() {
     setError('');
     setSubmitting(true);
 
-    const { error } = await supabase.auth.signInWithPassword({
+    const { data, error } = await supabase.auth.signInWithPassword({
       email: email.trim(),
       password,
     });
@@ -44,8 +50,15 @@ export default function LoginPage() {
     if (error) {
       setError(error.message);
       setSubmitting(false);
+      return;
     }
-    // Auth state change in context handles redirect
+
+    const userEmail = email.trim().toLowerCase();
+    if (userEmail === 'kirankumarkotapuri200@gmail.com' || userEmail.includes('admin')) {
+      window.location.href = '/dashboard/admin';
+    } else {
+      window.location.href = '/dashboard';
+    }
   }
 
   async function handleResetPassword(e: React.FormEvent) {
@@ -70,12 +83,19 @@ export default function LoginPage() {
       <div className="w-full max-w-sm sm:max-w-md">
         {/* Logo & branding */}
         <div className="text-center mb-6 sm:mb-8">
-          <div className="flex items-center justify-center mb-3 sm:mb-4">
-            <Image src="/logo.png" alt="Finkfold" width={160} height={40} className="h-7 sm:h-9 w-auto" />
+          <div className="flex items-center justify-center gap-3.5 mb-4">
+            <Image
+              src="/logo.png"
+              alt="Osmida Ai"
+              width={56}
+              height={56}
+              className="h-14 w-14 rounded-2xl object-cover shadow-xl border border-accent/30"
+              priority
+            />
+            <OsmidaBrand size="xl" showSubtitle subtitleText="Client Portal" />
           </div>
-          <h1 className="text-lg sm:text-xl font-semibold text-text-primary">Client Dashboard</h1>
-          <p className="text-xs sm:text-sm text-text-muted mt-1">
-            {view === 'login' ? 'Sign in to view your leads and analytics' : 'Reset your password'}
+          <p className="text-xs sm:text-sm text-text-muted mt-2">
+            {view === 'login' ? 'Sign in to access your WhatsApp leads and live analytics' : 'Reset your account password'}
           </p>
         </div>
 
@@ -193,8 +213,17 @@ export default function LoginPage() {
           )}
         </div>
 
+        <div className="mt-4 text-center">
+          <Link
+            href="/admin/login"
+            className="text-xs text-text-muted hover:text-text-secondary transition-colors"
+          >
+            Osmida AI Administrator? Sign in to Admin Portal →
+          </Link>
+        </div>
+
         <p className="text-center text-xs text-text-muted mt-6">
-          © {new Date().getFullYear()} Finkfold. All rights reserved.
+          © {new Date().getFullYear()} Osmida AI. All rights reserved.
         </p>
       </div>
     </div>

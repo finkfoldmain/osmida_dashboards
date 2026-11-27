@@ -1,0 +1,579 @@
+{
+  "nodes": [
+    {
+      "parameters": {
+        "path": "ff-whatsapp-pro",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "d6c7e01b-5e4a-4b23-be1e-ececbe8e5678",
+      "name": "WhatsApp Verify (GET)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -240,
+        -80
+      ],
+      "webhookId": "6c0f3a52-7a54-4a7d-9d0c-0d6b1d5a0001"
+    },
+    {
+      "parameters": {
+        "jsCode": "const q = $input.first().json.query || {};\n// Must match the Verify Token you typed in the Meta dashboard.\n// This one was shared in chat, so pick a new one and update Meta too.\nconst VERIFY_TOKEN = 'finkfoldrealestate2026';\nconst ok = q['hub.mode'] === 'subscribe' && q['hub.verify_token'] === VERIFY_TOKEN;\nreturn [{ json: { ok, challenge: q['hub.challenge'] || '' } }];"
+      },
+      "id": "845669a5-89cf-4742-9a10-3a1ab88df505",
+      "name": "Check Verify Token",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -16,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "1d97ac43-9ba8-5ddf-88ee-fe1b773238a2",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "16c15319-d143-4d46-b50e-fe91a0f355fb",
+      "name": "Token Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        208,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.challenge }}",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/plain"
+              }
+            ]
+          }
+        }
+      },
+      "id": "a0eafc66-3a47-4b5c-b123-174a3d2ac732",
+      "name": "Verify Meta Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        432,
+        -144
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "Forbidden",
+        "options": {
+          "responseCode": 403
+        }
+      },
+      "id": "2604984c-48f9-4256-ae0b-5d3d787e4c0c",
+      "name": "Reject Verification",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        432,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ff-whatsapp-pro",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "2a8a81cd-fe53-4a10-b119-5ab5a90d148c",
+      "name": "WhatsApp Webhook (POST)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -240,
+        528
+      ],
+      "webhookId": "6c0f3a52-7a54-4a7d-9d0c-0d6b1d5a0002"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ===== CONFIG =====\n// Meta App Secret: Meta developer dashboard > your app > Settings > Basic > App secret.\n// While this is empty the signature is NOT checked and anyone who knows the URL can post\n// fake messages and run up your OpenAI bill. Fill it in before going live.\nconst APP_SECRET = 'dc04838a8b604cac943ac37595e75abb';\n// ==================\nconst item = $input.first();\nconst headers = item.json.headers || {};\nconst body = item.json.body || {};\nlet sig = 'unverified_no_secret';\n\nif (APP_SECRET) {\n  try {\n    const crypto = require('crypto');\n    const raw = await this.helpers.getBinaryDataBuffer(0, 'data');\n    const expected = 'sha256=' + crypto.createHmac('sha256', APP_SECRET).update(raw).digest('hex');\n    const got = String(headers['x-hub-signature-256'] || '');\n    const a = Buffer.from(expected);\n    const b = Buffer.from(got);\n    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {\n      return [{ json: { kind: 'security', reason: 'bad_signature', ip: String(headers['x-forwarded-for'] || '') } }];\n    }\n    sig = 'verified';\n  } catch (e) {\n    return [{ json: { kind: 'security', reason: 'signature_check_error: ' + e.message, ip: '' } }];\n  }\n}\n\nconst out = [];\nfor (const entry of (body.entry || [])) {\n  for (const change of (entry.changes || [])) {\n    const v = change.value || {};\n    const phoneNumberId = String((v.metadata || {}).phone_number_id || '');\n    const names = {};\n    for (const c of (v.contacts || [])) names[c.wa_id] = (c.profile || {}).name || '';\n\n    for (const m of (v.messages || [])) {\n      const t = m.type;\n      let text = '';\n      let audioId = '';\n      let ignore = false;\n      let supported = true;\n      if (t === 'text') text = (m.text || {}).body || '';\n      else if (t === 'audio') audioId = (m.audio || {}).id || '';\n      else if (t === 'interactive') { const i = m.interactive || {}; text = ((i.button_reply || i.list_reply) || {}).title || ''; }\n      else if (t === 'button') text = (m.button || {}).text || '';\n      else if (t === 'location') {\n        const l = m.location || {};\n        text = '[Customer shared a location] ' + [l.name, l.address].filter(Boolean).join(', ') + ' (' + l.latitude + ', ' + l.longitude + ')';\n      }\n      else if (t === 'image' || t === 'video' || t === 'document') {\n        const cap = (m[t] || {}).caption || '';\n        text = cap ? cap + '\\n[The customer also attached a ' + t + ' which you cannot see]' : '';\n      }\n      else if (t === 'reaction' || t === 'system') ignore = true;\n      if (!ignore && !text && !audioId) supported = false;\n      out.push({ json: {\n        kind: 'message', wa_from: String(m.from || ''), phone_number_id: phoneNumberId, message_id: m.id,\n        msg_type: t, text, audio_id: audioId, is_voice: !!audioId, supported, ignore,\n        timestamp: String(m.timestamp || ''), profile_name: names[m.from] || '', referral: m.referral || {},\n        sig_status: sig,\n      } });\n    }\n\n    for (const s of (v.statuses || [])) {\n      out.push({ json: {\n        kind: 'status', wamid: s.id, status: s.status, recipient: s.recipient_id,\n        timestamp: String(s.timestamp || ''), phone_number_id: phoneNumberId,\n        error: (s.errors || []).map(e => e.code + ': ' + (e.title || e.message || '')).join('; '),\n      } });\n    }\n  }\n}\nreturn out;"
+      },
+      "id": "fa47f6a0-8b23-47c5-b1fe-99a377b33883",
+      "name": "Verify & Split",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -16,
+        528
+      ],
+      "notes": "Paste your Meta App Secret into APP_SECRET to enforce signature checking."
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "d94f0eaa-159a-5ffd-97ea-6a76802a028a",
+                    "leftValue": "={{ $json.kind }}",
+                    "rightValue": "message",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "message"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "7bd84891-8a2a-5104-8b6b-8af02cb691ab",
+                    "leftValue": "={{ $json.kind }}",
+                    "rightValue": "status",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "status"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "6d3f0e3b-0617-5ae3-8510-8885a02f80e2",
+                    "leftValue": "={{ $json.kind }}",
+                    "rightValue": "security",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "security"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "843beae5-4a72-4e77-8beb-becb0be15236",
+      "name": "Route by Kind",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        208,
+        528
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "lyGt4xZxkDeEPdrx",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/lyGt4xZxkDeEPdrx",
+          "cachedResultName": "FF Message Processor (v3)"
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "b11169ef-81b4-46e1-bad2-82a72a961148",
+      "name": "Run Message Processor",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.1,
+      "position": [
+        432,
+        368
+      ],
+      "onError": "continueRegularOutput",
+      "notes": "SET THIS: open the node and choose the workflow 'FF Message Processor (v3)'."
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH u AS (\n  UPDATE osmida_message_log\n  SET status = $2::text, error = NULLIF($3::text, ''), updated_at = now()\n  WHERE wa_message_id = $1::text AND direction = 'out'\n    AND ($2::text = 'failed'\n         OR (CASE status WHEN 'read' THEN 3 WHEN 'delivered' THEN 2 ELSE 1 END)\n          < (CASE $2::text WHEN 'read' THEN 3 WHEN 'delivered' THEN 2 ELSE 1 END))\n  RETURNING id\n)\nINSERT INTO re_audit_log (workflow_name, event, payload, status)\nSELECT 'osmida_whatsapp_router', 'delivery_failed', $4::jsonb, 'error'\nWHERE $2::text = 'failed';",
+        "options": {
+          "queryReplacement": "={{ [ $json.wamid, $json.status, $json.error, JSON.stringify({ wamid: $json.wamid, recipient: $json.recipient, error: $json.error, phone_number_id: $json.phone_number_id }) ] }}"
+        }
+      },
+      "id": "380fb28e-80ea-49ef-878d-a6e4ddce3f99",
+      "name": "Update Delivery Status",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        432,
+        528
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "J7WNsFAInukYPyOv",
+          "name": "Osmida DB"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO re_audit_log (workflow_name, event, payload, status)\nVALUES ('osmida_whatsapp_router', 'webhook_rejected', $1::jsonb, 'warning');",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ reason: $json.reason, ip: $json.ip }) ] }}"
+        }
+      },
+      "id": "b3da93a9-ef1b-4a46-bda0-37c42bef414b",
+      "name": "Audit Rejected Request",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        432,
+        672
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "J7WNsFAInukYPyOv",
+          "name": "Osmida DB"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 10
+            }
+          ]
+        }
+      },
+      "id": "e62b34c5-f30e-42b9-a349-95b6c3f405cc",
+      "name": "Every 10 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -240,
+        1120
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH u AS (\n  UPDATE osmida_processed_messages SET status = 'stuck', completed_at = now()\n  WHERE status = 'processing' AND received_at < now() - interval '10 minutes'\n  RETURNING message_id\n), agg AS (\n  SELECT count(*)::int AS stuck, COALESCE(string_agg(message_id, ', '), '') AS ids FROM u\n), a AS (\n  INSERT INTO re_audit_log (workflow_name, event, payload, status)\n  SELECT 'osmida_whatsapp_router', 'messages_stuck', jsonb_build_object('count', stuck, 'ids', ids), 'error'\n  FROM agg WHERE stuck > 0\n  RETURNING id\n)\nSELECT stuck, ids FROM agg;",
+        "options": {}
+      },
+      "id": "0149db98-2d29-4785-b98f-7fe13aad3afc",
+      "name": "Find Stuck Messages",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        -16,
+        1120
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "J7WNsFAInukYPyOv",
+          "name": "Osmida DB"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "5455ae95-7dd6-5413-a07d-64af9211213e",
+              "leftValue": "={{ Number($json.stuck) > 0 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a3f85657-14b0-406e-9433-71542d58b97d",
+      "name": "Any Stuck?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        208,
+        1120
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://hooks.slack.com/services/REPLACE_WITH_YOUR_WEBHOOK",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: 'WhatsApp bot: ' + $json.stuck + ' message(s) were received but never answered. IDs: ' + $json.ids }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "0a4cf916-e0e4-4ddf-abac-276bcf0d4070",
+      "name": "Alert Admin (Stuck)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        448,
+        1120
+      ],
+      "disabled": true,
+      "onError": "continueRegularOutput",
+      "notes": "DISABLED until you paste a Slack-style incoming webhook URL here, then enable the node."
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 3 * * *"
+            }
+          ]
+        }
+      },
+      "id": "4d6b3beb-26d1-449b-8fa6-087e6c7a1088",
+      "name": "Nightly Cleanup",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -240,
+        1424
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH a AS (\n  DELETE FROM osmida_processed_messages WHERE created_at < now() - interval '7 days' RETURNING 1\n), b AS (\n  DELETE FROM osmida_message_buffer WHERE created_at < now() - interval '2 days' RETURNING 1\n)\nSELECT (SELECT count(*) FROM a)::int AS processed_deleted, (SELECT count(*) FROM b)::int AS buffer_deleted;",
+        "options": {}
+      },
+      "id": "4493600f-e2ca-4831-bab4-31ca07bc5fdd",
+      "name": "Purge Old Rows",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        -16,
+        1424
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "J7WNsFAInukYPyOv",
+          "name": "Osmida DB"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "WhatsApp Verify (GET)": {
+      "main": [
+        [
+          {
+            "node": "Check Verify Token",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Verify Token": {
+      "main": [
+        [
+          {
+            "node": "Token Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Token Valid?": {
+      "main": [
+        [
+          {
+            "node": "Verify Meta Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject Verification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WhatsApp Webhook (POST)": {
+      "main": [
+        [
+          {
+            "node": "Verify & Split",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify & Split": {
+      "main": [
+        [
+          {
+            "node": "Route by Kind",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Kind": {
+      "main": [
+        [
+          {
+            "node": "Run Message Processor",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Update Delivery Status",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Audit Rejected Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every 10 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Find Stuck Messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Stuck Messages": {
+      "main": [
+        [
+          {
+            "node": "Any Stuck?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any Stuck?": {
+      "main": [
+        [
+          {
+            "node": "Alert Admin (Stuck)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Nightly Cleanup": {
+      "main": [
+        [
+          {
+            "node": "Purge Old Rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "a55bc3735e5e144902011188bb2c1643472b0daafdfb9f278687e96d860b810e"
+  }
+}

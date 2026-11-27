@@ -22,22 +22,32 @@ const visitStatusColors: Record<string, string> = {
 };
 
 interface BadgeProps {
-  label: string;
+  label?: string;
+  score?: 'hot' | 'warm' | 'cold' | string | null;
+  stage?: 'new' | 'qualifying' | 'visit_booked' | 'won' | 'lost' | string | null;
+  status?: 'scheduled' | 'completed' | 'cancelled' | 'no_show' | string | null;
   type?: 'score' | 'stage' | 'visit' | 'default';
 }
 
-export default function Badge({ label, type = 'default' }: BadgeProps) {
+export default function Badge({ label, score, stage, status, type = 'default' }: BadgeProps) {
+  let resolvedLabel = label || score || stage || status || '—';
   let colorClass = 'bg-card text-text-secondary border-border';
 
-  if (type === 'score' && scoreColors[label]) {
+  if (score && scoreColors[score]) {
+    colorClass = scoreColors[score];
+  } else if (stage && stageColors[stage]) {
+    colorClass = stageColors[stage];
+  } else if (status && visitStatusColors[status]) {
+    colorClass = visitStatusColors[status];
+  } else if (type === 'score' && label && scoreColors[label]) {
     colorClass = scoreColors[label];
-  } else if (type === 'stage' && stageColors[label]) {
+  } else if (type === 'stage' && label && stageColors[label]) {
     colorClass = stageColors[label];
-  } else if (type === 'visit' && visitStatusColors[label]) {
+  } else if (type === 'visit' && label && visitStatusColors[label]) {
     colorClass = visitStatusColors[label];
   }
 
-  const displayLabel = label.replace(/_/g, ' ');
+  const displayLabel = resolvedLabel.replace(/_/g, ' ');
 
   return (
     <span

@@ -1,0 +1,89 @@
+{
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "de6a4299-50a0-44b9-bfb7-1e4ef4ebb16b",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        -128,
+        16
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO re_audit_log (workflow_name, event, payload, status)\nVALUES ($1::text, 'workflow_error', $2::jsonb, 'error');",
+        "options": {
+          "queryReplacement": "={{ [ ($json.workflow && $json.workflow.name) || 'unknown', JSON.stringify({ execution_id: $json.execution && $json.execution.id, failed_node: $json.execution && $json.execution.lastNodeExecuted, message: $json.execution && $json.execution.error && $json.execution.error.message, url: $json.execution && $json.execution.url }) ] }}"
+        }
+      },
+      "id": "f5c90e87-c606-41ee-9d33-c93a64870a03",
+      "name": "Log Error",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        96,
+        16
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "J7WNsFAInukYPyOv",
+          "name": "Osmida DB"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://hooks.slack.com/services/REPLACE_WITH_YOUR_WEBHOOK",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: 'WhatsApp bot error in ' + (($('Error Trigger').first().json.workflow && $('Error Trigger').first().json.workflow.name) || 'a workflow') + ' at node ' + (($('Error Trigger').first().json.execution && $('Error Trigger').first().json.execution.lastNodeExecuted) || '?') + ': ' + (($('Error Trigger').first().json.execution && $('Error Trigger').first().json.execution.error && $('Error Trigger').first().json.execution.error.message) || 'unknown error') + ' ' + (($('Error Trigger').first().json.execution && $('Error Trigger').first().json.execution.url) || '') }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "866af771-9f44-4704-8f9a-d74f3d07ab9b",
+      "name": "Alert Admin (Error)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        320,
+        16
+      ],
+      "disabled": true,
+      "onError": "continueRegularOutput",
+      "notes": "DISABLED until you paste a Slack-style incoming webhook URL here, then enable the node."
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Log Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Error": {
+      "main": [
+        [
+          {
+            "node": "Alert Admin (Error)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "meta": {
+    "instanceId": "a55bc3735e5e144902011188bb2c1643472b0daafdfb9f278687e96d860b810e"
+  }
+}

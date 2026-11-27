@@ -1,21 +1,26 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Fredoka:wght@600;700;800&display=swap');
 @import "tailwindcss";
 
+.font-brand {
+  font-family: 'Fredoka', system-ui, -apple-system, sans-serif;
+}
+
 @theme inline {
-  --color-primary: #000000;
-  --color-secondary: #0A0A0A;
-  --color-card: #111111;
+  --color-primary: #07191c;
+  --color-secondary: #0c2327;
+  --color-card: #102e33;
   --color-text-primary: #FFFFFF;
-  --color-text-secondary: #999999;
-  --color-text-muted: #666666;
-  --color-accent: #6366F1;
-  --color-saffron: #C8600A;
-  --color-border: #222222;
-  --color-border-light: #E5E5E5;
+  --color-text-secondary: #94b3b8;
+  --color-text-muted: #5e8086;
+  --color-accent: #f27218;
+  --color-saffron: #f27218;
+  --color-border: #18434a;
+  --color-border-light: #285d66;
   --color-hot: #EF4444;
-  --color-warm: #F97316;
+  --color-warm: #f27218;
   --color-cold: #6B7280;
-  --color-success: #22C55E;
-  --font-sans: var(--font-inter);
+  --color-success: #10B981;
+  --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 
   /* Responsive breakpoints:
      sm: 640px  (large phones landscape)

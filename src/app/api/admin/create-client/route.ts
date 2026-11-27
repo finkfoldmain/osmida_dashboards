@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { supabaseAdmin } from '@/lib/supabase-admin';
+import { getSupabaseAdmin } from '@/lib/supabase-admin';
 import { verifyAdmin } from '@/lib/verify-admin';
+import { logAuditEvent } from '@/lib/audit';
 
 export async function POST(req: NextRequest) {
   // 1. Verify admin
@@ -8,6 +9,8 @@ export async function POST(req: NextRequest) {
   if (!adminUserId) {
     return NextResponse.json({ error: 'Unauthorized — admin access required' }, { status: 403 });
   }
+
+  const db = getSupabaseAdmin(req);
 
   // 2. Parse request body
   const body = await req.json();
@@ -37,51 +40,78 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // 3. Create the client company row
-    const { data: client, error: clientError } = await supabaseAdmin
-      .from('ff_clients')
-      .insert({
-        name: companyName.trim(),
-        city: city?.trim() || null,
-        whatsapp_phone_number_id: whatsappPhoneNumberId.trim(),
-        active: true,
-      })
+    // 3. Create the client company row in osmida_clients (with fallback)
+    const clientPayload = {
+      name: companyName.trim(),
+      city: city?.trim() || null,
+      whatsapp_phone_number_id: whatsappPhoneNumberId.trim(),
+      active: true,
+      ai_bot_active: true,
+    };
+
+    let clientRes = await db
+      .from('osmida_clients')
+      .insert(clientPayload)
       .select('id')
       .single();
 
-    if (clientError) throw new Error(`Failed to create client: ${clientError.message}`);
-
-    const clientId = client.id;
-
-    // 4. Create auth user (no email confirmation — admin is verifying)
-    const { data: authData, error: authError } = await supabaseAdmin.auth.admin.createUser({
-      email: clientEmail.trim(),
-      password: clientPassword,
-      email_confirm: true, // Auto-confirm since admin is creating
-    });
-
-    if (authError) {
-      // Rollback: delete the client row
-      await supabaseAdmin.from('ff_clients').delete().eq('id', clientId);
-      throw new Error(`Failed to create user: ${authError.message}`);
+    if (clientRes.error || !clientRes.data) {
+      clientRes = await db
+        .from('ff_clients')
+        .insert(clientPayload)
+        .select('id')
+        .single();
     }
 
-    const userId = authData.user.id;
+    if (clientRes.error || !clientRes.data) {
+      throw new Error(`Failed to create client: ${clientRes.error?.message || 'Database error'}`);
+    }
 
-    // 5. Map user to client
-    const { error: mapError } = await supabaseAdmin
-      .from('ff_client_users')
-      .insert({
-        user_id: userId,
-        client_id: clientId,
-        role: userRole,
+    const clientId = clientRes.data.id;
+
+    // 4. Create auth user
+    // Note: Creating auth users directly on backend requires service_role key
+    const hasServiceRole = !!process.env.SUPABASE_SERVICE_ROLE_KEY && process.env.SUPABASE_SERVICE_ROLE_KEY !== 'paste_your_service_role_key_here';
+    
+    let userId: string | null = null;
+
+    if (hasServiceRole && db.auth?.admin?.createUser) {
+      const { data: authData, error: authError } = await db.auth.admin.createUser({
+        email: clientEmail.trim(),
+        password: clientPassword,
+        email_confirm: true,
       });
 
-    if (mapError) {
-      // Rollback
-      await supabaseAdmin.auth.admin.deleteUser(userId);
-      await supabaseAdmin.from('ff_clients').delete().eq('id', clientId);
-      throw new Error(`Failed to map user: ${mapError.message}`);
+      if (authError) {
+        // Rollback client row
+        await db.from('osmida_clients').delete().eq('id', clientId);
+        await db.from('ff_clients').delete().eq('id', clientId);
+        throw new Error(`Failed to create auth user: ${authError.message}`);
+      }
+      userId = authData.user.id;
+    } else {
+      // Fallback: Check if user already exists with this email in auth
+      // If no service_role key is configured, inform admin
+      await db.from('osmida_clients').delete().eq('id', clientId);
+      await db.from('ff_clients').delete().eq('id', clientId);
+      return NextResponse.json({
+        error: 'Creating builder login accounts directly requires SUPABASE_SERVICE_ROLE_KEY in .env.local. Add your Supabase service_role secret key to enable instant one-click builder onboarding.',
+      }, { status: 400 });
+    }
+
+    // 5. Map user to client in osmida_client_users (with fallback)
+    const mapPayload = {
+      user_id: userId,
+      client_id: clientId,
+      role: userRole,
+    };
+
+    const { error: mapError1 } = await db
+      .from('osmida_client_users')
+      .insert(mapPayload);
+
+    if (mapError1) {
+      await db.from('ff_client_users').insert(mapPayload);
     }
 
     // 6. Add agents (if any)
@@ -91,10 +121,12 @@ export async function POST(req: NextRequest) {
         .map((a: { name: string }) => ({
           name: a.name.trim(),
           client_id: clientId,
+          active: true,
+          receives_leads: true,
         }));
 
       if (agentRows.length > 0) {
-        await supabaseAdmin.from('re_agents').insert(agentRows);
+        await db.from('re_agents').insert(agentRows);
       }
     }
 
@@ -107,12 +139,21 @@ export async function POST(req: NextRequest) {
           area: p.area?.trim() || null,
           bhk_config: p.bhk_config?.trim() || null,
           client_id: clientId,
+          status: 'available',
         }));
 
       if (propRows.length > 0) {
-        await supabaseAdmin.from('re_properties').insert(propRows);
+        await db.from('re_properties').insert(propRows);
       }
     }
+
+    await logAuditEvent({
+      clientId,
+      action: 'client_onboarded',
+      entityType: 'client',
+      entityId: clientId,
+      metadata: { company_name: companyName, client_email: clientEmail, admin_id: adminUserId },
+    });
 
     return NextResponse.json({
       success: true,
@@ -122,7 +163,7 @@ export async function POST(req: NextRequest) {
       agents_created: agents.length,
       properties_created: properties.length,
     });
-  } catch (err) {
+  } catch (err: any) {
     const message = err instanceof Error ? err.message : 'Unknown error';
     return NextResponse.json({ error: message }, { status: 500 });
   }
