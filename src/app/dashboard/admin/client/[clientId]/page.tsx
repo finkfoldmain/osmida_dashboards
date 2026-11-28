@@ -8,7 +8,7 @@ import Badge from '@/components/Badge';
 import { maskPhone, formatBudgetRange, timeAgo, formatDateTime } from '@/lib/format';
 import {
   ArrowLeft, Users, Flame, Trophy, CalendarCheck, Loader2,
-  UserCheck, Building, MapPin, Clock, Pencil, Trash2, X, Check, KeyRound, Power, Eye,
+  UserCheck, Building, MapPin, Clock, Pencil, Trash2, X, Check, KeyRound, Power, Eye, Plus,
 } from 'lucide-react';
 
 interface ClientData {
@@ -33,7 +33,7 @@ interface ClientData {
     agent_name: string | null;
   }>;
   agents: Array<{ id: string; name: string }>;
-  properties: Array<{ id: string; title: string; area: string | null; bhk_config: string | null }>;
+  properties: Array<{ id: string; title: string; area: string | null; bhk_config: string | null; property_type?: string | null; status?: string | null }>;
   visits: Array<{
     id: string; scheduled_at: string; status: string; notes: string | null;
     feedback: string | null; lead_name: string; property_title: string | null; agent_name: string | null;
@@ -41,6 +41,8 @@ interface ClientData {
   users: Array<{
     user_id: string;
     role: string;
+    agent_id?: string | null;
+    property_id?: string | null;
     name?: string | null;
     email?: string | null;
     property_title?: string | null;
@@ -66,6 +68,24 @@ export default function AdminClientView() {
   const [editOpenaiKey, setEditOpenaiKey] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [testingWa, setTestingWa] = useState(false);
+
+  // Add User Modal (Owner / Manager / Agent)
+  const [showAddUserModal, setShowAddUserModal] = useState(false);
+  const [newUserRole, setNewUserRole] = useState<'owner' | 'manager' | 'agent'>('agent');
+  const [newUserName, setNewUserName] = useState('');
+  const [newUserEmail, setNewUserEmail] = useState('');
+  const [newUserPassword, setNewUserPassword] = useState('');
+  const [newUserPhone, setNewUserPhone] = useState('');
+  const [newUserPropertyId, setNewUserPropertyId] = useState('');
+
+  // Quick Add Property Modal
+  const [showAddPropModal, setShowAddPropModal] = useState(false);
+  const [propTitle, setPropTitle] = useState('');
+  const [propType, setPropType] = useState('plot');
+  const [propArea, setPropArea] = useState('');
+  const [propConfig, setPropConfig] = useState('');
+  const [propPriceMin, setPropPriceMin] = useState('');
+  const [propPriceMax, setPropPriceMax] = useState('');
   const [saving, setSaving] = useState(false);
   const [actionMsg, setActionMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
@@ -189,6 +209,142 @@ export default function AdminClientView() {
       setActionMsg({ type: 'error', text: 'Network error testing WhatsApp connection' });
     }
     setTestingWa(false);
+  }
+
+  async function impersonateAndGo(path: string) {
+    await impersonateClient({
+      id: client.id,
+      name: client.name,
+      city: client.city,
+      active: client.active,
+      created_at: client.created_at,
+    });
+    router.push(path);
+  }
+
+  async function handleAddUser(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    setActionMsg(null);
+    try {
+      const res = await fetch(`/api/client/team?clientId=${clientId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session?.access_token}` },
+        body: JSON.stringify({
+          role: newUserRole,
+          name: newUserName,
+          email: newUserEmail,
+          password: newUserPassword,
+          phone: newUserPhone || undefined,
+          propertyId: newUserPropertyId || undefined,
+          city: client.city || undefined,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to add user');
+      setActionMsg({ type: 'success', text: `Added ${newUserRole}: ${newUserName}` });
+      setShowAddUserModal(false);
+      setNewUserName(''); setNewUserEmail(''); setNewUserPassword(''); setNewUserPhone(''); setNewUserPropertyId('');
+      fetchData();
+    } catch (err) {
+      setActionMsg({ type: 'error', text: err instanceof Error ? err.message : 'Failed to add user' });
+    }
+    setSaving(false);
+  }
+
+  async function handleResetUserPassword(targetUserId: string, label: string) {
+    const pw = window.prompt(`Enter new password for ${label} (min 6 chars):`);
+    if (!pw || pw.trim().length < 6) return;
+    setSaving(true);
+    setActionMsg(null);
+    try {
+      const res = await fetch(`/api/admin/manage-client/${clientId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session?.access_token}` },
+        body: JSON.stringify({ targetUserId, newPassword: pw.trim() }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to reset password');
+      setActionMsg({ type: 'success', text: `Password updated for ${label}` });
+    } catch (err) {
+      setActionMsg({ type: 'error', text: err instanceof Error ? err.message : 'Password reset failed' });
+    }
+    setSaving(false);
+  }
+
+  async function handleRemoveUser(userId: string, agentId: string | null | undefined, label: string) {
+    if (!window.confirm(`Remove ${label} from ${client.name}?`)) return;
+    setSaving(true);
+    setActionMsg(null);
+    try {
+      const params = new URLSearchParams({ clientId, userId });
+      if (agentId) params.set('agentId', agentId);
+      const res = await fetch(`/api/client/team?${params.toString()}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${session?.access_token}` },
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to remove user');
+      setActionMsg({ type: 'success', text: json.message || `Removed ${label}` });
+      fetchData();
+    } catch (err) {
+      setActionMsg({ type: 'error', text: err instanceof Error ? err.message : 'Failed to remove user' });
+    }
+    setSaving(false);
+  }
+
+  async function handleAddProperty(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    setActionMsg(null);
+    try {
+      const res = await fetch(`/api/client/properties?clientId=${clientId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session?.access_token}` },
+        body: JSON.stringify({
+          title: propTitle,
+          property_type: propType,
+          area: propArea,
+          city: client.city || undefined,
+          bhk_config: propConfig || undefined,
+          price_min: propPriceMin ? Number(propPriceMin) : undefined,
+          price_max: propPriceMax ? Number(propPriceMax) : undefined,
+          status: 'available',
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to add property');
+      setActionMsg({ type: 'success', text: `Added venture: ${propTitle}` });
+      setShowAddPropModal(false);
+      setPropTitle(''); setPropArea(''); setPropConfig(''); setPropPriceMin(''); setPropPriceMax('');
+      fetchData();
+    } catch (err) {
+      setActionMsg({ type: 'error', text: err instanceof Error ? err.message : 'Failed to add property' });
+    }
+    setSaving(false);
+  }
+
+  async function handleTogglePropStatus(propId: string, currentStatus: string | null | undefined) {
+    const order = ['available', 'few_units_left', 'sold_out'];
+    const next = order[(order.indexOf(currentStatus || 'available') + 1) % order.length];
+    const res = await fetch(`/api/client/properties?clientId=${clientId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session?.access_token}` },
+      body: JSON.stringify({ id: propId, status: next }),
+    });
+    if (res.ok) fetchData();
+  }
+
+  async function handleDeleteProp(propId: string, title: string) {
+    if (!window.confirm(`Delete venture "${title}"?`)) return;
+    const res = await fetch(`/api/client/properties?id=${propId}&clientId=${clientId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${session?.access_token}` },
+    });
+    if (res.ok) {
+      setActionMsg({ type: 'success', text: `Deleted ${title}` });
+      fetchData();
+    }
   }
 
   async function handleDelete() {
@@ -478,38 +634,76 @@ export default function AdminClientView() {
                   Portal Users — Owners, Project Managers &amp; Sales Agents ({users.length})
                 </h3>
                 <p className="text-xs text-text-muted mt-0.5">
-                  All staff accounts for {client.name}. Click &quot;Impersonate Dashboard&quot; above to add, edit, or offboard team members.
+                  Add staff, reset passwords, or offboard any role for {client.name}.
                 </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowAddUserModal(true)}
+                  className="px-3 py-1.5 rounded-lg bg-accent hover:bg-accent/90 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add User</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => impersonateAndGo('/dashboard/settings')}
+                  className="px-3 py-1.5 rounded-lg bg-secondary border border-border text-xs text-text-secondary hover:text-text-primary cursor-pointer"
+                >
+                  Open Workspace Settings →
+                </button>
               </div>
             </div>
             {users.length === 0 ? (
               <p className="text-xs text-text-muted py-4 text-center">No portal users mapped</p>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {users.map((u) => (
-                  <div key={u.user_id} className="flex items-center justify-between p-3 bg-secondary rounded-lg border border-border gap-3">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-sm font-semibold text-text-primary truncate">
-                          {u.name || u.email || 'Portal User'}
-                        </span>
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                          u.role === 'owner'
-                            ? 'bg-accent/15 text-accent'
-                            : u.role === 'manager'
-                            ? 'bg-emerald-500/15 text-emerald-400'
-                            : 'bg-card text-text-secondary border border-border'
-                        }`}>
-                          {u.role === 'manager' ? 'Project Manager' : u.role}
-                        </span>
+                {users.map((u) => {
+                  const displayLabel = u.name || u.email || u.user_id;
+                  return (
+                    <div key={u.user_id} className="flex items-center justify-between p-3 bg-secondary rounded-lg border border-border gap-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm font-semibold text-text-primary truncate">
+                            {u.name || u.email || 'Portal User'}
+                          </span>
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                            u.role === 'owner'
+                              ? 'bg-accent/15 text-accent'
+                              : u.role === 'manager'
+                              ? 'bg-emerald-500/15 text-emerald-400'
+                              : 'bg-card text-text-secondary border border-border'
+                          }`}>
+                            {u.role === 'manager' ? 'Project Manager' : u.role}
+                          </span>
+                        </div>
+                        <p className="text-xs text-text-muted truncate mt-0.5">
+                          {u.email || u.user_id}
+                          {u.property_title ? ` • Venture: ${u.property_title}` : ''}
+                        </p>
                       </div>
-                      <p className="text-xs text-text-muted truncate mt-0.5">
-                        {u.email || u.user_id}
-                        {u.property_title ? ` • Venture: ${u.property_title}` : ''}
-                      </p>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleResetUserPassword(u.user_id, displayLabel)}
+                          className="p-1.5 rounded-lg text-text-muted hover:text-accent hover:bg-accent/10 cursor-pointer"
+                          title={`Reset password for ${displayLabel}`}
+                        >
+                          <KeyRound className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveUser(u.user_id, u.agent_id, displayLabel)}
+                          className="p-1.5 rounded-lg text-text-muted hover:text-hot hover:bg-hot/10 cursor-pointer"
+                          title={`Remove ${displayLabel}`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -546,12 +740,22 @@ export default function AdminClientView() {
 
           {/* Properties */}
           <div className="bg-card border border-border rounded-xl p-5">
-            <h3 className="text-sm font-semibold text-text-primary flex items-center gap-2 mb-4">
-              <Building className="w-4 h-4 text-accent" />
-              Properties ({properties.length})
-            </h3>
+            <div className="flex items-center justify-between gap-2 mb-4">
+              <h3 className="text-sm font-semibold text-text-primary flex items-center gap-2">
+                <Building className="w-4 h-4 text-accent" />
+                Properties ({properties.length})
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowAddPropModal(true)}
+                className="px-2.5 py-1 rounded-lg bg-accent hover:bg-accent/90 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Property</span>
+              </button>
+            </div>
             <p className="text-xs text-text-muted mb-3">
-              These are {client.name}'s real estate projects. Leads express interest in specific properties, and site visits are booked at these locations.
+              Toggle availability status or add/remove ventures directly. For photos &amp; brochures, click Open Workspace Settings.
             </p>
             {properties.length === 0 ? (
               <p className="text-xs text-text-muted py-4 text-center">No properties configured</p>
@@ -560,14 +764,38 @@ export default function AdminClientView() {
                 {properties.map((p) => {
                   const propVisits = visits.filter(v => v.property_title === p.title).length;
                   return (
-                    <div key={p.id} className="p-3 bg-secondary rounded-lg">
-                      <div className="flex items-center justify-between">
-                        <span className="text-sm text-text-primary font-medium">{p.title}</span>
-                        {propVisits > 0 && <span className="text-xs text-text-muted">{propVisits} visits</span>}
+                    <div key={p.id} className="p-3 bg-secondary rounded-lg border border-border">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm text-text-primary font-medium truncate">{p.title}</span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleTogglePropStatus(p.id, p.status)}
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase cursor-pointer ${
+                              p.status === 'sold_out'
+                                ? 'bg-hot/15 text-hot'
+                                : p.status === 'few_units_left'
+                                ? 'bg-warm/15 text-warm'
+                                : 'bg-emerald-500/15 text-emerald-400'
+                            }`}
+                            title="Click to cycle status"
+                          >
+                            {(p.status || 'available').replace(/_/g, ' ')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteProp(p.id, p.title)}
+                            className="p-1 text-text-muted hover:text-hot cursor-pointer"
+                            title="Delete property"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex gap-3 mt-1 text-xs text-text-muted">
+                      <div className="flex gap-3 mt-1 text-xs text-text-muted flex-wrap">
                         {p.area && <span className="flex items-center gap-1"><MapPin className="w-3 h-3" />{p.area}</span>}
                         {p.bhk_config && <span>{p.bhk_config}</span>}
+                        {propVisits > 0 && <span>• {propVisits} visits</span>}
                       </div>
                     </div>
                   );
@@ -601,6 +829,130 @@ export default function AdminClientView() {
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Add User Modal */}
+      {showAddUserModal && (
+        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center px-4" onClick={() => setShowAddUserModal(false)}>
+          <form onSubmit={handleAddUser} className="bg-card border border-border rounded-xl p-6 w-full max-w-md space-y-4" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-text-primary">Add Staff / Owner to {client.name}</h3>
+              <button type="button" onClick={() => setShowAddUserModal(false)} className="text-text-muted hover:text-text-primary"><X className="w-5 h-5" /></button>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs text-text-muted mb-1">Role</label>
+                <select value={newUserRole} onChange={(e) => setNewUserRole(e.target.value as any)}
+                  className="w-full bg-secondary border border-border rounded-lg px-3 py-2 text-sm text-text-primary">
+                  <option value="agent">Sales Agent</option>
+                  <option value="manager">Project Manager</option>
+                  <option value="owner">Co-Owner</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs text-text-muted mb-1">Full Name *</label>
+                <input type="text" required value={newUserName} onChange={(e) => setNewUserName(e.target.value)}
+                  className="w-full bg-secondary border border-border rounded-lg px-3 py-2 text-sm text-text-primary" />
+              </div>
+              <div>
+                <label className="block text-xs text-text-muted mb-1">Email *</label>
+                <input type="email" required value={newUserEmail} onChange={(e) => setNewUserEmail(e.target.value)}
+                  className="w-full bg-secondary border border-border rounded-lg px-3 py-2 text-sm text-text-primary" />
+              </div>
+              <div>
+                <label className="block text-xs text-text-muted mb-1">Password * (min 6 chars)</label>
+                <input type="password" required minLength={6} value={newUserPassword} onChange={(e) => setNewUserPassword(e.target.value)}
+                  className="w-full bg-secondary border border-border rounded-lg px-3 py-2 text-sm text-text-primary" />
+              </div>
+              {newUserRole === 'agent' && (
+                <div>
+                  <label className="block text-xs text-text-muted mb-1">Phone *</label>
+                  <input type="tel" required value={newUserPhone} onChange={(e) => setNewUserPhone(e.target.value)} placeholder="+919876543210"
+                    className="w-full bg-secondary border border-border rounded-lg px-3 py-2 text-sm text-text-primary" />
+                </div>
+              )}
+              {(newUserRole === 'manager' || newUserRole === 'agent') && properties.length > 0 && (
+                <div>
+                  <label className="block text-xs text-text-muted mb-1">Assign to Venture (Optional)</label>
+                  <select value={newUserPropertyId} onChange={(e) => setNewUserPropertyId(e.target.value)}
+                    className="w-full bg-secondary border border-border rounded-lg px-3 py-2 text-sm text-text-primary">
+                    <option value="">All Projects (Company Wide)</option>
+                    {properties.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}
+                  </select>
+                </div>
+              )}
+            </div>
+            <div className="flex gap-2 pt-2">
+              <button type="submit" disabled={saving} className="flex-1 bg-accent hover:bg-accent/90 text-white py-2 rounded-lg text-sm font-semibold disabled:opacity-50">
+                {saving ? 'Adding...' : 'Create User'}
+              </button>
+              <button type="button" onClick={() => setShowAddUserModal(false)} className="px-4 py-2 bg-secondary border border-border rounded-lg text-sm text-text-secondary">
+                Cancel
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Quick Add Property Modal */}
+      {showAddPropModal && (
+        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center px-4" onClick={() => setShowAddPropModal(false)}>
+          <form onSubmit={handleAddProperty} className="bg-card border border-border rounded-xl p-6 w-full max-w-md space-y-4" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-text-primary">Add Venture to {client.name}</h3>
+              <button type="button" onClick={() => setShowAddPropModal(false)} className="text-text-muted hover:text-text-primary"><X className="w-5 h-5" /></button>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs text-text-muted mb-1">Venture / Project Title *</label>
+                <input type="text" required value={propTitle} onChange={(e) => setPropTitle(e.target.value)} placeholder="e.g. Green Meadows Phase 2"
+                  className="w-full bg-secondary border border-border rounded-lg px-3 py-2 text-sm text-text-primary" />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs text-text-muted mb-1">Type</label>
+                  <select value={propType} onChange={(e) => setPropType(e.target.value)}
+                    className="w-full bg-secondary border border-border rounded-lg px-3 py-2 text-sm text-text-primary">
+                    <option value="plot">Plot</option>
+                    <option value="apartment">Apartment</option>
+                    <option value="villa">Villa</option>
+                    <option value="commercial">Commercial</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs text-text-muted mb-1">Area / Locality *</label>
+                  <input type="text" required value={propArea} onChange={(e) => setPropArea(e.target.value)} placeholder="Kanuparthipadu"
+                    className="w-full bg-secondary border border-border rounded-lg px-3 py-2 text-sm text-text-primary" />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs text-text-muted mb-1">Configurations / Sizes</label>
+                <input type="text" value={propConfig} onChange={(e) => setPropConfig(e.target.value)} placeholder="200 Sq.Yds, 250 Sq.Yds"
+                  className="w-full bg-secondary border border-border rounded-lg px-3 py-2 text-sm text-text-primary" />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs text-text-muted mb-1">Min Price (₹)</label>
+                  <input type="number" value={propPriceMin} onChange={(e) => setPropPriceMin(e.target.value)} placeholder="22000"
+                    className="w-full bg-secondary border border-border rounded-lg px-3 py-2 text-sm text-text-primary" />
+                </div>
+                <div>
+                  <label className="block text-xs text-text-muted mb-1">Max Price (₹)</label>
+                  <input type="number" value={propPriceMax} onChange={(e) => setPropPriceMax(e.target.value)} placeholder="28000"
+                    className="w-full bg-secondary border border-border rounded-lg px-3 py-2 text-sm text-text-primary" />
+                </div>
+              </div>
+            </div>
+            <div className="flex gap-2 pt-2">
+              <button type="submit" disabled={saving} className="flex-1 bg-accent hover:bg-accent/90 text-white py-2 rounded-lg text-sm font-semibold disabled:opacity-50">
+                {saving ? 'Saving...' : 'Add Property'}
+              </button>
+              <button type="button" onClick={() => setShowAddPropModal(false)} className="px-4 py-2 bg-secondary border border-border rounded-lg text-sm text-text-secondary">
+                Cancel
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

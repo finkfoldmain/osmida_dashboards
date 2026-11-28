@@ -127,30 +127,34 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ cl
       }
     }
 
-    // Reset password if provided
+    // Reset password if provided (for specific targetUserId or fallback to first non-admin user)
     if (body.newPassword) {
-      let userRes = await db
-        .from('osmida_client_users')
-        .select('user_id')
-        .eq('client_id', clientId)
-        .neq('role', 'finkfold_admin')
-        .neq('role', 'osmida_admin')
-        .limit(1)
-        .maybeSingle();
+      let targetUserId: string | null = typeof body.targetUserId === 'string' && body.targetUserId.trim() ? body.targetUserId.trim() : null;
 
-      if (!userRes.data) {
-        userRes = await db
-          .from('ff_client_users')
+      if (!targetUserId) {
+        let userRes = await db
+          .from('osmida_client_users')
           .select('user_id')
           .eq('client_id', clientId)
           .neq('role', 'finkfold_admin')
           .neq('role', 'osmida_admin')
           .limit(1)
           .maybeSingle();
+
+        if (!userRes.data) {
+          userRes = await db
+            .from('ff_client_users')
+            .select('user_id')
+            .eq('client_id', clientId)
+            .neq('role', 'finkfold_admin')
+            .neq('role', 'osmida_admin')
+            .limit(1)
+            .maybeSingle();
+        }
+        targetUserId = userRes?.data?.user_id || null;
       }
 
-      if (userRes?.data?.user_id) {
-        const targetUserId = userRes.data.user_id;
+      if (targetUserId) {
         const hasServiceRole = !!process.env.SUPABASE_SERVICE_ROLE_KEY && process.env.SUPABASE_SERVICE_ROLE_KEY !== 'paste_your_service_role_key_here';
 
         if (hasServiceRole && db.auth?.admin?.updateUserById) {
