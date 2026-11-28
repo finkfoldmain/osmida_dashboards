@@ -31,6 +31,9 @@ interface ClientRow {
   name: string;
   city: string | null;
   active: boolean;
+  ai_bot_active?: boolean;
+  has_waba_token?: boolean;
+  msgs_30d?: number;
   created_at: string;
   total_leads: number;
   hot_leads: number;
@@ -45,17 +48,32 @@ interface Totals {
   total_hot_leads: number;
   total_visits: number;
   total_users: number;
+  msgs_30d?: number;
+  open_alerts?: number;
+}
+
+interface SystemAlert {
+  id: string;
+  source: string;
+  severity: string;
+  client_name: string;
+  event: string;
+  detail: string;
+  created_at: string;
 }
 
 export default function AdminPage() {
   const router = useRouter();
   const { isAdmin, session, impersonateClient, isImpersonating, stopImpersonating } = useAuth();
-  const [tab, setTab] = useState<'overview' | 'onboard'>('overview');
+  const [tab, setTab] = useState<'overview' | 'onboard' | 'alerts'>('overview');
 
   // Overview state
   const [clients, setClients] = useState<ClientRow[]>([]);
   const [totals, setTotals] = useState<Totals | null>(null);
+  const [alerts, setAlerts] = useState<SystemAlert[]>([]);
   const [overviewLoading, setOverviewLoading] = useState(true);
+  const [clientSearch, setClientSearch] = useState('');
+  const [clientStatusFilter, setClientStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
 
   // Clear any leftover impersonation state when on master admin panel
   useEffect(() => {
@@ -70,6 +88,9 @@ export default function AdminPage() {
   const [companyName, setCompanyName] = useState('');
   const [city, setCity] = useState('');
   const [whatsappPhoneNumberId, setWhatsappPhoneNumberId] = useState('');
+  const [wabaAccessToken, setWabaAccessToken] = useState('');
+  const [openaiApiKey, setOpenaiApiKey] = useState('');
+  const [escalationPhone, setEscalationPhone] = useState('');
   const [clientEmail, setClientEmail] = useState('');
   const [clientPassword, setClientPassword] = useState('');
   const [userRole, setUserRole] = useState('owner');
@@ -101,6 +122,7 @@ export default function AdminPage() {
       const leadsData = await leadsRes.json();
       if (overviewData.clients) setClients(overviewData.clients);
       if (overviewData.totals) setTotals(overviewData.totals);
+      if (overviewData.alerts) setAlerts(overviewData.alerts);
       if (leadsData.leads) setRecentLeads(leadsData.leads);
     } catch {}
     setOverviewLoading(false);
@@ -147,7 +169,8 @@ export default function AdminPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session?.access_token}` },
         body: JSON.stringify({
-          companyName, city, whatsappPhoneNumberId, clientEmail, clientPassword, userRole,
+          companyName, city, whatsappPhoneNumberId, wabaAccessToken, openaiApiKey, escalationPhone,
+          clientEmail, clientPassword, userRole,
           agents: agents.filter((a) => a.name.trim()),
           properties: properties.filter((p) => p.title.trim()),
         }),
@@ -158,6 +181,7 @@ export default function AdminPage() {
       } else {
         setResult({ type: 'success', message: `Client "${companyName}" created successfully!`, details: data });
         setCompanyName(''); setCity(''); setWhatsappPhoneNumberId('');
+        setWabaAccessToken(''); setOpenaiApiKey(''); setEscalationPhone('');
         setClientEmail(''); setClientPassword(''); setUserRole('owner');
         setAgents([]); setProperties([]);
         fetchOverview(); // Refresh the overview
@@ -200,6 +224,20 @@ export default function AdminPage() {
           <UserPlus className="w-4 h-4 inline mr-1.5 -mt-0.5" />
           Onboard Client
         </button>
+        <button
+          onClick={() => setTab('alerts')}
+          className={`px-4 py-2 text-sm font-medium rounded-md transition-colors flex items-center gap-1.5 ${
+            tab === 'alerts' ? 'bg-hot text-white' : 'text-text-secondary hover:text-text-primary'
+          }`}
+        >
+          <AlertCircle className="w-4 h-4" />
+          <span>System Alerts</span>
+          {alerts.length > 0 && (
+            <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-black/25">
+              {alerts.length}
+            </span>
+          )}
+        </button>
       </div>
 
       {/* ======================== OVERVIEW TAB ======================== */}
@@ -221,8 +259,26 @@ export default function AdminPage() {
 
               {/* Clients table */}
               <div className="bg-card border border-border rounded-xl overflow-hidden">
-                <div className="px-5 py-4 border-b border-border">
+                <div className="px-5 py-4 border-b border-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <h3 className="text-sm font-semibold text-text-primary">All Clients</h3>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      value={clientSearch}
+                      onChange={(e) => setClientSearch(e.target.value)}
+                      placeholder="Search company or city..."
+                      className="bg-secondary border border-border rounded-lg px-3 py-1.5 text-xs text-text-primary placeholder:text-text-muted focus:outline-none focus:border-accent"
+                    />
+                    <select
+                      value={clientStatusFilter}
+                      onChange={(e) => setClientStatusFilter(e.target.value as any)}
+                      className="bg-secondary border border-border rounded-lg px-2.5 py-1.5 text-xs text-text-primary focus:outline-none focus:border-accent cursor-pointer"
+                    >
+                      <option value="all">All Status</option>
+                      <option value="active">Active</option>
+                      <option value="inactive">Inactive</option>
+                    </select>
+                  </div>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
@@ -233,23 +289,38 @@ export default function AdminPage() {
                         <th className="text-center px-4 py-3 text-xs font-medium text-text-muted uppercase tracking-wider">Leads</th>
                         <th className="text-center px-4 py-3 text-xs font-medium text-text-muted uppercase tracking-wider">Hot</th>
                         <th className="text-center px-4 py-3 text-xs font-medium text-text-muted uppercase tracking-wider hidden md:table-cell">Visits</th>
-                        <th className="text-center px-4 py-3 text-xs font-medium text-text-muted uppercase tracking-wider hidden md:table-cell">Users</th>
-                        <th className="text-left px-4 py-3 text-xs font-medium text-text-muted uppercase tracking-wider hidden lg:table-cell">Created</th>
+                        <th className="text-center px-4 py-3 text-xs font-medium text-text-muted uppercase tracking-wider hidden md:table-cell">Msgs (30d)</th>
+                        <th className="text-center px-4 py-3 text-xs font-medium text-text-muted uppercase tracking-wider hidden lg:table-cell">WABA / Bot</th>
                         <th className="text-center px-4 py-3 text-xs font-medium text-text-muted uppercase tracking-wider">Status</th>
                         <th className="text-center px-4 py-3 text-xs font-medium text-text-muted uppercase tracking-wider"></th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border">
-                      {clients.length === 0 ? (
+                      {clients.filter((c) => {
+                        if (clientStatusFilter === 'active' && !c.active) return false;
+                        if (clientStatusFilter === 'inactive' && c.active) return false;
+                        if (clientSearch.trim()) {
+                          const q = clientSearch.toLowerCase();
+                          if (!c.name.toLowerCase().includes(q) && !(c.city || '').toLowerCase().includes(q)) return false;
+                        }
+                        return true;
+                      }).length === 0 ? (
                         <tr>
                           <td colSpan={9} className="px-4 py-8 text-center text-text-muted">
                             <Building2 className="w-8 h-8 mx-auto mb-2 opacity-30 text-accent" />
-                            <p className="font-medium text-text-secondary">No clients found in database</p>
-                            <p className="text-xs text-text-muted mt-1">Switch to the &quot;Onboard Client&quot; tab above to register your first builder.</p>
+                            <p className="font-medium text-text-secondary">No clients match this filter</p>
                           </td>
                         </tr>
                       ) : (
-                        clients.map((c) => (
+                        clients.filter((c) => {
+                          if (clientStatusFilter === 'active' && !c.active) return false;
+                          if (clientStatusFilter === 'inactive' && c.active) return false;
+                          if (clientSearch.trim()) {
+                            const q = clientSearch.toLowerCase();
+                            if (!c.name.toLowerCase().includes(q) && !(c.city || '').toLowerCase().includes(q)) return false;
+                          }
+                          return true;
+                        }).map((c) => (
                         <tr key={c.id} className="hover:bg-secondary/50 transition-colors">
                           <td className="px-4 py-3 font-medium text-text-primary">
                             <Link href={`/dashboard/admin/client/${c.id}`} className="hover:text-accent transition-colors font-bold">{c.name}</Link>
@@ -260,8 +331,17 @@ export default function AdminPage() {
                             <span className={c.hot_leads > 0 ? 'text-hot font-semibold' : 'text-text-muted'}>{c.hot_leads}</span>
                           </td>
                           <td className="px-4 py-3 text-center text-text-secondary hidden md:table-cell">{c.total_visits}</td>
-                          <td className="px-4 py-3 text-center text-text-secondary hidden md:table-cell">{c.users}</td>
-                          <td className="px-4 py-3 text-text-muted text-xs hidden lg:table-cell">{formatDate(c.created_at)}</td>
+                          <td className="px-4 py-3 text-center text-text-secondary hidden md:table-cell">{c.msgs_30d ?? 0}</td>
+                          <td className="px-4 py-3 text-center hidden lg:table-cell">
+                            <div className="flex items-center justify-center gap-1.5">
+                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${c.has_waba_token ? 'bg-success/15 text-success' : 'bg-warm/15 text-warm'}`}>
+                                {c.has_waba_token ? 'Token OK' : 'No Token'}
+                              </span>
+                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${c.ai_bot_active !== false ? 'bg-accent/15 text-accent' : 'bg-cold/15 text-cold'}`}>
+                                {c.ai_bot_active !== false ? 'AI Live' : 'AI Paused'}
+                              </span>
+                            </div>
+                          </td>
                           <td className="px-4 py-3 text-center">
                             <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium ${
                               c.active ? 'bg-success/15 text-success' : 'bg-cold/15 text-cold'
@@ -362,6 +442,50 @@ export default function AdminPage() {
         </div>
       )}
 
+      {/* ======================== SYSTEM ALERTS TAB ======================== */}
+      {tab === 'alerts' && (
+        <div className="bg-card border border-border rounded-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-border flex items-center justify-between">
+            <div>
+              <h3 className="text-sm font-semibold text-text-primary">Platform System Alerts & Failed Deliveries</h3>
+              <p className="text-xs text-text-muted">Live errors from WhatsApp Cloud API & n8n audit logs across all builders</p>
+            </div>
+            <button
+              type="button"
+              onClick={fetchOverview}
+              className="px-3 py-1.5 rounded-lg bg-secondary border border-border text-xs text-text-secondary hover:text-text-primary cursor-pointer"
+            >
+              Refresh
+            </button>
+          </div>
+          {alerts.length === 0 ? (
+            <div className="py-12 text-center text-text-muted">
+              <Check className="w-8 h-8 mx-auto mb-2 text-success opacity-70" />
+              <p className="text-sm font-medium text-text-primary">All Systems Healthy</p>
+              <p className="text-xs mt-1">No failed WhatsApp messages or n8n workflow errors recorded.</p>
+            </div>
+          ) : (
+            <div className="divide-y divide-border">
+              {alerts.map((a) => (
+                <div key={a.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-secondary/40">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${a.severity === 'error' ? 'bg-hot/15 text-hot' : 'bg-warm/15 text-warm'}`}>
+                        {a.severity}
+                      </span>
+                      <span className="text-xs font-bold text-text-primary">{a.client_name}</span>
+                      <span className="text-xs text-accent font-mono">{a.event}</span>
+                    </div>
+                    <p className="text-xs text-text-muted break-all">{a.detail}</p>
+                  </div>
+                  <span className="text-[11px] text-text-muted whitespace-nowrap">{formatDate(a.created_at)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* ======================== ONBOARD TAB ======================== */}
       {tab === 'onboard' && (
         <form onSubmit={handleSubmit} className="space-y-6 max-w-3xl">
@@ -388,6 +512,24 @@ export default function AdminPage() {
                   placeholder="From Meta Business — e.g. 1234567890"
                   className="w-full bg-secondary border border-border rounded-lg px-3 py-2 text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:border-accent" />
                 <p className="text-[10px] text-text-muted mt-1">Found in Meta Business Suite → WhatsApp → API Setup → Phone Number ID</p>
+              </div>
+              <div>
+                <label className="block text-xs text-text-muted mb-1">WABA Access Token (Optional Vault)</label>
+                <input type="password" value={wabaAccessToken} onChange={(e) => setWabaAccessToken(e.target.value)}
+                  placeholder="EAAG... (stored in osmida_client_secrets)"
+                  className="w-full bg-secondary border border-border rounded-lg px-3 py-2 text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:border-accent font-mono" />
+              </div>
+              <div>
+                <label className="block text-xs text-text-muted mb-1">Escalation / Owner Alert Phone</label>
+                <input type="tel" value={escalationPhone} onChange={(e) => setEscalationPhone(e.target.value)}
+                  placeholder="e.g. 919876543210"
+                  className="w-full bg-secondary border border-border rounded-lg px-3 py-2 text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:border-accent" />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs text-text-muted mb-1">Client OpenAI API Key (Optional)</label>
+                <input type="password" value={openaiApiKey} onChange={(e) => setOpenaiApiKey(e.target.value)}
+                  placeholder="sk-... (optional per-client key)"
+                  className="w-full bg-secondary border border-border rounded-lg px-3 py-2 text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:border-accent font-mono" />
               </div>
             </div>
           </div>

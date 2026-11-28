@@ -98,11 +98,32 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ cl
     if (body.active !== undefined) updates.active = body.active;
     if (body.whatsapp_phone_number_id !== undefined) updates.whatsapp_phone_number_id = body.whatsapp_phone_number_id.trim();
     if (body.ai_bot_active !== undefined) updates.ai_bot_active = body.ai_bot_active;
+    if (body.escalation_phone !== undefined) updates.escalation_phone = body.escalation_phone?.trim() || null;
 
     if (Object.keys(updates).length > 0) {
       const { error: err1 } = await db.from('osmida_clients').update(updates).eq('id', clientId);
       if (err1) {
         await db.from('ff_clients').update(updates).eq('id', clientId);
+      }
+    }
+
+    // Rotate secrets in osmida_client_secrets (write-only vault)
+    const secretUpdates: Record<string, unknown> = { client_id: clientId };
+    let hasSecretChanges = false;
+    if (typeof body.waba_access_token === 'string' && body.waba_access_token.trim()) {
+      secretUpdates.waba_access_token = body.waba_access_token.trim();
+      hasSecretChanges = true;
+    }
+    if (typeof body.openai_api_key === 'string' && body.openai_api_key.trim()) {
+      secretUpdates.openai_api_key = body.openai_api_key.trim();
+      hasSecretChanges = true;
+    }
+    if (hasSecretChanges) {
+      const { error: secErr } = await db
+        .from('osmida_client_secrets')
+        .upsert(secretUpdates, { onConflict: 'client_id' });
+      if (secErr) {
+        throw new Error(`Failed to save client secrets: ${secErr.message}`);
       }
     }
 
@@ -157,5 +178,62 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ cl
     return NextResponse.json({ success: true });
   } catch (err) {
     return NextResponse.json({ error: err instanceof Error ? err.message : 'Unknown error' }, { status: 500 });
+  }
+}
+
+// POST — live connection diagnostics (Test WhatsApp Graph API)
+export async function POST(req: NextRequest, { params }: { params: Promise<{ clientId: string }> }) {
+  const adminUserId = await verifyAdmin(req);
+  if (!adminUserId) return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
+
+  const { clientId } = await params;
+  const db = getSupabaseAdmin(req);
+
+  try {
+    const body = await req.json();
+    if (body.action !== 'test_whatsapp') {
+      return NextResponse.json({ error: 'Unsupported action' }, { status: 400 });
+    }
+
+    const [{ data: clientRow }, { data: secretRow }] = await Promise.all([
+      db.from('osmida_clients').select('whatsapp_phone_number_id, graph_api_version, waba_access_token').eq('id', clientId).maybeSingle(),
+      db.from('osmida_client_secrets').select('waba_access_token').eq('client_id', clientId).maybeSingle(),
+    ]);
+
+    const phoneId = clientRow?.whatsapp_phone_number_id;
+    const token = secretRow?.waba_access_token || clientRow?.waba_access_token;
+    const version = clientRow?.graph_api_version || 'v21.0';
+
+    if (!phoneId || !token) {
+      return NextResponse.json(
+        { connected: false, error: !phoneId ? 'Missing WhatsApp Phone Number ID' : 'Missing WABA Access Token in vault' },
+        { status: 400 }
+      );
+    }
+
+    const metaRes = await fetch(
+      `https://graph.facebook.com/${version}/${phoneId}?fields=display_phone_number,verified_name,quality_rating`,
+      { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(12000) }
+    );
+    const metaJson = await metaRes.json();
+
+    if (!metaRes.ok) {
+      return NextResponse.json(
+        { connected: false, error: metaJson?.error?.message || `Meta Graph API error (${metaRes.status})` },
+        { status: 400 }
+      );
+    }
+
+    return NextResponse.json({
+      connected: true,
+      display_phone_number: metaJson.display_phone_number || null,
+      verified_name: metaJson.verified_name || null,
+      quality_rating: metaJson.quality_rating || null,
+    });
+  } catch (err) {
+    return NextResponse.json(
+      { connected: false, error: err instanceof Error ? err.message : 'Network error testing WhatsApp' },
+      { status: 500 }
+    );
   }
 }

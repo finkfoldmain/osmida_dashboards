@@ -47,6 +47,37 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(new URL('/dashboard/admin', request.url));
   }
 
+  // Helper: Check platform admin via email/JWT metadata or DB role (never 'owner')
+  const checkPlatformAdmin = async () => {
+    if (!user) return false;
+    const userEmail = (user.email || '').toLowerCase().trim();
+    const appRole = String(user.app_metadata?.role || user.user_metadata?.role || '').toLowerCase();
+    if (
+      userEmail === 'kirankumarkotapuri200@gmail.com' ||
+      ['finkfold_admin', 'osmida_admin', 'admin'].includes(appRole)
+    ) {
+      return true;
+    }
+
+    const { data: adminUser } = await supabase
+      .from('osmida_client_users')
+      .select('role')
+      .eq('user_id', user.id)
+      .in('role', ['finkfold_admin', 'osmida_admin', 'admin'])
+      .maybeSingle();
+
+    if (adminUser) return true;
+
+    const { data: fallbackUser } = await supabase
+      .from('ff_client_users')
+      .select('role')
+      .eq('user_id', user.id)
+      .in('role', ['finkfold_admin', 'osmida_admin', 'admin'])
+      .maybeSingle();
+
+    return !!fallbackUser;
+  };
+
   // 2. Admin routes protection (/dashboard/admin/:path*)
   const isAdminRoute = pathname.startsWith('/dashboard/admin');
   if (isAdminRoute) {
@@ -56,25 +87,8 @@ export async function middleware(request: NextRequest) {
       return NextResponse.redirect(loginUrl);
     }
 
-    // Verify admin role directly in the database before serving the route
-    let { data: adminUser } = await supabase
-      .from('osmida_client_users')
-      .select('role')
-      .eq('user_id', user.id)
-      .in('role', ['finkfold_admin', 'osmida_admin', 'admin', 'owner'])
-      .maybeSingle();
-
-    if (!adminUser) {
-      const { data: fallbackUser } = await supabase
-        .from('ff_client_users')
-        .select('role')
-        .eq('user_id', user.id)
-        .in('role', ['finkfold_admin', 'osmida_admin', 'admin', 'owner'])
-        .maybeSingle();
-      adminUser = fallbackUser;
-    }
-
-    if (!adminUser) {
+    const isAdminAllowed = await checkPlatformAdmin();
+    if (!isAdminAllowed) {
       // User is logged in but does not have admin permissions — redirect to client dashboard
       return NextResponse.redirect(new URL('/dashboard', request.url));
     }
@@ -97,18 +111,13 @@ export async function middleware(request: NextRequest) {
   // 4. Redirect logged-in users away from auth pages
   if (user) {
     if (pathname === '/admin/login') {
-      const { data: adminUser } = await supabase
-        .from('ff_client_users')
-        .select('role')
-        .eq('user_id', user.id)
-        .in('role', ['finkfold_admin', 'admin'])
-        .maybeSingle();
-
-      if (adminUser) {
+      const isAdminAllowed = await checkPlatformAdmin();
+      if (isAdminAllowed) {
         return NextResponse.redirect(new URL('/dashboard/admin', request.url));
       }
     } else if (pathname === '/login') {
-      return NextResponse.redirect(new URL('/dashboard', request.url));
+      const isAdminAllowed = await checkPlatformAdmin();
+      return NextResponse.redirect(new URL(isAdminAllowed ? '/dashboard/admin' : '/dashboard', request.url));
     }
   }
 

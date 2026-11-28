@@ -12,7 +12,18 @@ import {
 } from 'lucide-react';
 
 interface ClientData {
-  client: { id: string; name: string; city: string | null; active: boolean; created_at: string; whatsapp_phone_number_id: string };
+  client: {
+    id: string;
+    name: string;
+    city: string | null;
+    active: boolean;
+    ai_bot_active?: boolean;
+    created_at: string;
+    whatsapp_phone_number_id: string;
+    escalation_phone?: string | null;
+    has_waba_token?: boolean;
+    has_openai_key?: boolean;
+  };
   leads: Array<{
     id: string; name: string | null; phone: string | null; email: string | null;
     lead_score: string | null; source: string | null; stage: string | null;
@@ -27,7 +38,13 @@ interface ClientData {
     id: string; scheduled_at: string; status: string; notes: string | null;
     feedback: string | null; lead_name: string; property_title: string | null; agent_name: string | null;
   }>;
-  users: Array<{ user_id: string; role: string }>;
+  users: Array<{
+    user_id: string;
+    role: string;
+    name?: string | null;
+    email?: string | null;
+    property_title?: string | null;
+  }>;
   stats: { totalLeads: number; hotLeads: number; warmLeads: number; wonLeads: number; scheduledVisits: number; completedVisits: number };
 }
 
@@ -44,7 +61,11 @@ export default function AdminClientView() {
   const [editName, setEditName] = useState('');
   const [editCity, setEditCity] = useState('');
   const [editWhatsapp, setEditWhatsapp] = useState('');
+  const [editEscalationPhone, setEditEscalationPhone] = useState('');
+  const [editWabaToken, setEditWabaToken] = useState('');
+  const [editOpenaiKey, setEditOpenaiKey] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [testingWa, setTestingWa] = useState(false);
   const [saving, setSaving] = useState(false);
   const [actionMsg, setActionMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
@@ -86,12 +107,15 @@ export default function AdminClientView() {
     );
   }
 
-  const { client, leads, agents, properties, visits, stats } = data;
+  const { client, leads, agents, properties, visits, users, stats } = data;
 
   function openEditModal() {
     setEditName(client.name);
     setEditCity(client.city || '');
     setEditWhatsapp(client.whatsapp_phone_number_id || '');
+    setEditEscalationPhone(client.escalation_phone || '');
+    setEditWabaToken('');
+    setEditOpenaiKey('');
     setNewPassword('');
     setActionMsg(null);
     setShowEditModal(true);
@@ -101,7 +125,14 @@ export default function AdminClientView() {
     setSaving(true);
     setActionMsg(null);
     try {
-      const body: Record<string, unknown> = { name: editName, city: editCity, whatsapp_phone_number_id: editWhatsapp };
+      const body: Record<string, unknown> = {
+        name: editName,
+        city: editCity,
+        whatsapp_phone_number_id: editWhatsapp,
+        escalation_phone: editEscalationPhone,
+      };
+      if (editWabaToken.trim()) body.waba_access_token = editWabaToken.trim();
+      if (editOpenaiKey.trim()) body.openai_api_key = editOpenaiKey.trim();
       if (newPassword.trim()) body.newPassword = newPassword.trim();
       const res = await fetch(`/api/admin/manage-client/${clientId}`, {
         method: 'PATCH',
@@ -136,6 +167,30 @@ export default function AdminClientView() {
     setSaving(false);
   }
 
+  async function handleTestWhatsapp() {
+    setTestingWa(true);
+    setActionMsg(null);
+    try {
+      const res = await fetch(`/api/admin/manage-client/${clientId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session?.access_token}` },
+        body: JSON.stringify({ action: 'test_whatsapp' }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.connected) {
+        setActionMsg({ type: 'error', text: json.error || 'WhatsApp connection test failed' });
+      } else {
+        setActionMsg({
+          type: 'success',
+          text: `WhatsApp Connected: ${json.verified_name || 'Verified'} (${json.display_phone_number || client.whatsapp_phone_number_id}) • Quality: ${json.quality_rating || 'GREEN'}`,
+        });
+      }
+    } catch {
+      setActionMsg({ type: 'error', text: 'Network error testing WhatsApp connection' });
+    }
+    setTestingWa(false);
+  }
+
   async function handleDelete() {
     setSaving(true);
     try {
@@ -161,14 +216,28 @@ export default function AdminClientView() {
             <ArrowLeft className="w-4 h-4" /> Back to Admin
           </button>
           <h1 className="text-xl sm:text-2xl font-bold text-text-primary">{client.name}</h1>
-          <div className="flex items-center gap-3 mt-1">
+          <div className="flex items-center gap-2 mt-1 flex-wrap">
             {client.city && <span className="text-sm text-text-muted flex items-center gap-1"><MapPin className="w-3.5 h-3.5" />{client.city}</span>}
             <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium ${client.active ? 'bg-success/15 text-success' : 'bg-cold/15 text-cold'}`}>
               {client.active ? 'Active' : 'Inactive'}
             </span>
+            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium ${client.has_waba_token ? 'bg-success/15 text-success' : 'bg-warm/15 text-warm'}`}>
+              {client.has_waba_token ? 'WABA Token: Configured' : 'WABA Token: Missing'}
+            </span>
+            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium ${client.has_openai_key ? 'bg-accent/15 text-accent' : 'bg-secondary text-text-muted'}`}>
+              {client.has_openai_key ? 'OpenAI Key: Configured' : 'OpenAI Key: Default'}
+            </span>
           </div>
         </div>
         <div className="flex items-center gap-2 mt-4 sm:mt-0 flex-wrap">
+          <button
+            onClick={handleTestWhatsapp}
+            disabled={testingWa}
+            className="flex items-center gap-1.5 px-3 py-2 bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 rounded-lg text-xs font-semibold hover:bg-emerald-500/25 transition-colors cursor-pointer disabled:opacity-50"
+          >
+            {testingWa ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+            <span>Test WhatsApp</span>
+          </button>
           <button
             onClick={async () => {
               await impersonateClient({
@@ -255,6 +324,21 @@ export default function AdminClientView() {
                   className="w-full bg-secondary border border-border rounded-lg px-3 py-2 text-sm text-text-primary focus:outline-none focus:border-accent" />
               </div>
               <div>
+                <label className="block text-xs text-text-muted mb-1">Escalation / Owner Alert Phone</label>
+                <input type="text" value={editEscalationPhone} onChange={(e) => setEditEscalationPhone(e.target.value)} placeholder="e.g. 919876543210"
+                  className="w-full bg-secondary border border-border rounded-lg px-3 py-2 text-sm text-text-primary focus:outline-none focus:border-accent" />
+              </div>
+              <div>
+                <label className="block text-xs text-text-muted mb-1">Rotate WABA Access Token <span className="text-text-muted">(leave blank to keep)</span></label>
+                <input type="password" value={editWabaToken} onChange={(e) => setEditWabaToken(e.target.value)} placeholder="EAAG... (write-only vault)"
+                  className="w-full bg-secondary border border-border rounded-lg px-3 py-2 text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:border-accent font-mono" />
+              </div>
+              <div>
+                <label className="block text-xs text-text-muted mb-1">Rotate OpenAI API Key <span className="text-text-muted">(leave blank to keep)</span></label>
+                <input type="password" value={editOpenaiKey} onChange={(e) => setEditOpenaiKey(e.target.value)} placeholder="sk-... (write-only vault)"
+                  className="w-full bg-secondary border border-border rounded-lg px-3 py-2 text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:border-accent font-mono" />
+              </div>
+              <div>
                 <label className="block text-xs text-text-muted mb-1 flex items-center gap-1">
                   <KeyRound className="w-3 h-3" /> Reset Password <span className="text-text-muted">(leave blank to keep current)</span>
                 </label>
@@ -293,7 +377,7 @@ export default function AdminClientView() {
             className={`px-4 py-2 text-sm font-medium rounded-md transition-colors capitalize ${
               activeTab === t ? 'bg-accent text-white' : 'text-text-secondary hover:text-text-primary'
             }`}>
-            {t === 'setup' ? 'Agents & Properties' : t}
+            {t === 'setup' ? 'Team, Roles & Properties' : t}
           </button>
         ))}
       </div>
@@ -382,9 +466,54 @@ export default function AdminClientView() {
         </div>
       )}
 
-      {/* ========== AGENTS & PROPERTIES TAB ========== */}
+      {/* ========== TEAM, ROLES & PROPERTIES TAB ========== */}
       {activeTab === 'setup' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {/* Portal Users (Owners, Project Managers, Sales Agents) */}
+          <div className="bg-card border border-border rounded-xl p-5 lg:col-span-2">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+              <div>
+                <h3 className="text-sm font-semibold text-text-primary flex items-center gap-2">
+                  <Users className="w-4 h-4 text-accent" />
+                  Portal Users — Owners, Project Managers &amp; Sales Agents ({users.length})
+                </h3>
+                <p className="text-xs text-text-muted mt-0.5">
+                  All staff accounts for {client.name}. Click &quot;Impersonate Dashboard&quot; above to add, edit, or offboard team members.
+                </p>
+              </div>
+            </div>
+            {users.length === 0 ? (
+              <p className="text-xs text-text-muted py-4 text-center">No portal users mapped</p>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {users.map((u) => (
+                  <div key={u.user_id} className="flex items-center justify-between p-3 bg-secondary rounded-lg border border-border gap-3">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-sm font-semibold text-text-primary truncate">
+                          {u.name || u.email || 'Portal User'}
+                        </span>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                          u.role === 'owner'
+                            ? 'bg-accent/15 text-accent'
+                            : u.role === 'manager'
+                            ? 'bg-emerald-500/15 text-emerald-400'
+                            : 'bg-card text-text-secondary border border-border'
+                        }`}>
+                          {u.role === 'manager' ? 'Project Manager' : u.role}
+                        </span>
+                      </div>
+                      <p className="text-xs text-text-muted truncate mt-0.5">
+                        {u.email || u.user_id}
+                        {u.property_title ? ` • Venture: ${u.property_title}` : ''}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           {/* Agents */}
           <div className="bg-card border border-border rounded-xl p-5">
             <h3 className="text-sm font-semibold text-text-primary flex items-center gap-2 mb-4">

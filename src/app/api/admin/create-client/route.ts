@@ -20,6 +20,9 @@ export async function POST(req: NextRequest) {
     clientEmail,
     clientPassword,
     whatsappPhoneNumberId,
+    wabaAccessToken,
+    openaiApiKey,
+    escalationPhone,
     userRole = 'owner',
     agents = [],     // [{ name: string }]
     properties = [], // [{ title: string, area?: string, bhk_config?: string }]
@@ -45,6 +48,7 @@ export async function POST(req: NextRequest) {
       name: companyName.trim(),
       city: city?.trim() || null,
       whatsapp_phone_number_id: whatsappPhoneNumberId.trim(),
+      escalation_phone: escalationPhone?.trim() || null,
       active: true,
       ai_bot_active: true,
     };
@@ -68,6 +72,18 @@ export async function POST(req: NextRequest) {
     }
 
     const clientId = clientRes.data.id;
+
+    // 3b. Store WABA / OpenAI secrets in osmida_client_secrets if provided
+    if (wabaAccessToken?.trim() || openaiApiKey?.trim()) {
+      await db.from('osmida_client_secrets').upsert(
+        {
+          client_id: clientId,
+          ...(wabaAccessToken?.trim() ? { waba_access_token: wabaAccessToken.trim() } : {}),
+          ...(openaiApiKey?.trim() ? { openai_api_key: openaiApiKey.trim() } : {}),
+        },
+        { onConflict: 'client_id' }
+      );
+    }
 
     // 4. Create auth user
     // Note: Creating auth users directly on backend requires service_role key
