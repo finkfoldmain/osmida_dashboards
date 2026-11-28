@@ -269,6 +269,14 @@ export default function DashboardExecutivePage() {
     return day === 0 || day === 6; // 0 = Sun, 6 = Sat
   });
 
+  if (isAdmin && !isImpersonating) {
+    return (
+      <div className="flex items-center justify-center py-24 text-sm text-text-muted">
+        Redirecting to Master Admin Panel...
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
       {/* 1. Header & Live Indicator */}
