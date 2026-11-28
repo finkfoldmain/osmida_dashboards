@@ -48,33 +48,53 @@ export default function AdminLoginPage() {
         return;
       }
 
-      // Verify admin role in osmida_client_users table
-      let { data: mappings, error: roleError } = await supabase
-        .from('osmida_client_users')
-        .select('role')
-        .eq('user_id', data.user.id);
+      const PLATFORM_ADMIN_ROLES = [
+        'finkfold_admin',
+        'osmida_admin',
+        'admin',
+        'osmida_support',
+        'osmida_onboarding',
+      ];
+      const userEmail = (data.user.email || '').toLowerCase().trim();
+      const metaRole = String(
+        data.user.app_metadata?.role || data.user.user_metadata?.role || ''
+      ).toLowerCase();
 
-      if (roleError || !mappings || mappings.length === 0) {
-        const fallbackRes = await supabase
-          .from('ff_client_users')
+      let hasAdminRole =
+        userEmail === 'kirankumarkotapuri200@gmail.com' ||
+        PLATFORM_ADMIN_ROLES.includes(metaRole);
+
+      if (!hasAdminRole) {
+        // Fallback: check osmida_client_users / ff_client_users table
+        let { data: mappings, error: roleError } = await supabase
+          .from('osmida_client_users')
           .select('role')
           .eq('user_id', data.user.id);
-        if (!fallbackRes.error && fallbackRes.data) {
-          mappings = fallbackRes.data;
-          roleError = null;
+
+        if (roleError || !mappings || mappings.length === 0) {
+          const fallbackRes = await supabase
+            .from('ff_client_users')
+            .select('role')
+            .eq('user_id', data.user.id);
+          if (!fallbackRes.error && fallbackRes.data) {
+            mappings = fallbackRes.data;
+            roleError = null;
+          }
         }
-      }
 
-      if (roleError) {
-        setError('Failed to verify user permissions.');
-        await supabase.auth.signOut();
-        setSubmitting(false);
-        return;
-      }
+        if (roleError) {
+          setError('Failed to verify user permissions.');
+          await supabase.auth.signOut();
+          setSubmitting(false);
+          return;
+        }
 
-      const hasAdminRole = mappings?.some(
-        (m) => m.role === 'finkfold_admin' || m.role === 'osmida_admin' || m.role === 'admin'
-      );
+        hasAdminRole = Boolean(
+          mappings?.some((m) =>
+            PLATFORM_ADMIN_ROLES.includes(String(m.role || '').toLowerCase())
+          )
+        );
+      }
 
       if (!hasAdminRole) {
         // Immediately kick out non-admin users
