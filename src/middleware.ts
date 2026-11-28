@@ -54,7 +54,7 @@ export async function middleware(request: NextRequest) {
     const appRole = String(user.app_metadata?.role || user.user_metadata?.role || '').toLowerCase();
     if (
       userEmail === 'kirankumarkotapuri200@gmail.com' ||
-      ['finkfold_admin', 'osmida_admin', 'admin'].includes(appRole)
+      ['finkfold_admin', 'osmida_admin', 'osmida_support', 'osmida_onboarding', 'admin'].includes(appRole)
     ) {
       return true;
     }

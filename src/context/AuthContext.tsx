@@ -88,13 +88,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const currentUser = authUser || session?.user;
       const userEmail = (currentUser?.email || '').toLowerCase().trim();
+      const appRole = String(currentUser?.app_metadata?.role || currentUser?.user_metadata?.role || '').toLowerCase();
       const isMasterAdmin =
         userEmail === 'kirankumarkotapuri200@gmail.com' ||
         userEmail.includes('admin') ||
-        currentUser?.app_metadata?.role === 'admin' ||
-        currentUser?.user_metadata?.role === 'admin' ||
-        currentUser?.app_metadata?.role === 'osmida_admin' ||
-        currentUser?.user_metadata?.role === 'osmida_admin';
+        ['admin', 'osmida_admin', 'osmida_support', 'osmida_onboarding', 'finkfold_admin'].includes(appRole);
 
       if (isMasterAdmin) {
         setIsAdmin(true);

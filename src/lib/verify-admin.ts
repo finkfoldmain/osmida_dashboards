@@ -4,7 +4,9 @@ import { createClient } from '@supabase/supabase-js';
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
 
-export async function verifyAdmin(req: NextRequest): Promise<string | null> {
+export type PlatformAdminRole = 'osmida_admin' | 'osmida_support' | 'osmida_onboarding';
+
+export async function verifyAdminWithRole(req: NextRequest): Promise<{ userId: string; role: PlatformAdminRole } | null> {
   const authHeader = req.headers.get('authorization');
   if (!authHeader?.startsWith('Bearer ')) return null;
 
@@ -19,17 +21,21 @@ export async function verifyAdmin(req: NextRequest): Promise<string | null> {
   if (error || !user) return null;
 
   const userEmail = (user.email || '').toLowerCase().trim();
+  const appRole = String(user.app_metadata?.role || user.user_metadata?.role || '').toLowerCase();
 
-  // 1. Master platform admin email detection & metadata flags
+  // 1. Master platform admin & internal Osmida staff metadata flags
   if (
     userEmail === 'kirankumarkotapuri200@gmail.com' ||
     userEmail.includes('admin') ||
-    user.app_metadata?.role === 'admin' ||
-    user.user_metadata?.role === 'admin' ||
-    user.app_metadata?.role === 'osmida_admin' ||
-    user.user_metadata?.role === 'osmida_admin'
+    ['admin', 'osmida_admin', 'finkfold_admin'].includes(appRole)
   ) {
-    return user.id;
+    return { userId: user.id, role: 'osmida_admin' };
+  }
+  if (appRole === 'osmida_support') {
+    return { userId: user.id, role: 'osmida_support' };
+  }
+  if (appRole === 'osmida_onboarding') {
+    return { userId: user.id, role: 'osmida_onboarding' };
   }
 
   // 2. Check osmida_client_users for explicit platform admin role
@@ -53,8 +59,13 @@ export async function verifyAdmin(req: NextRequest): Promise<string | null> {
   }
 
   if (roleCheck) {
-    return user.id;
+    return { userId: user.id, role: 'osmida_admin' };
   }
 
   return null;
+}
+
+export async function verifyAdmin(req: NextRequest): Promise<string | null> {
+  const res = await verifyAdminWithRole(req);
+  return res ? res.userId : null;
 }

@@ -70,8 +70,18 @@ interface SystemAlert {
 
 export default function AdminPage() {
   const router = useRouter();
-  const { isAdmin, session, impersonateClient, isImpersonating, stopImpersonating } = useAuth();
-  const [tab, setTab] = useState<'overview' | 'onboard' | 'alerts' | 'audit'>('overview');
+  const { isAdmin, session, user, impersonateClient, isImpersonating, stopImpersonating } = useAuth();
+  const [tab, setTab] = useState<'overview' | 'onboard' | 'alerts' | 'audit' | 'team'>('overview');
+
+  // Internal Osmida Team state
+  const [osmidaStaff, setOsmidaStaff] = useState<any[]>([]);
+  const [currentAdminRole, setCurrentAdminRole] = useState<string>('osmida_admin');
+  const [staffName, setStaffName] = useState('');
+  const [staffEmail, setStaffEmail] = useState('');
+  const [staffPassword, setStaffPassword] = useState('');
+  const [staffRole, setStaffRole] = useState<'osmida_admin' | 'osmida_support' | 'osmida_onboarding'>('osmida_support');
+  const [staffMsg, setStaffMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [savingStaff, setSavingStaff] = useState(false);
 
   // Overview state
   const [clients, setClients] = useState<ClientRow[]>([]);
@@ -124,17 +134,21 @@ export default function AdminPage() {
     if (!session?.access_token) return;
     setOverviewLoading(true);
     try {
-      const [overviewRes, leadsRes] = await Promise.all([
+      const [overviewRes, leadsRes, teamRes] = await Promise.all([
         fetch('/api/admin/overview', { headers: { Authorization: `Bearer ${session.access_token}` } }),
         fetch('/api/admin/recent-leads', { headers: { Authorization: `Bearer ${session.access_token}` } }),
+        fetch('/api/admin/team', { headers: { Authorization: `Bearer ${session.access_token}` } }),
       ]);
       const overviewData = await overviewRes.json();
       const leadsData = await leadsRes.json();
+      const teamData = await teamRes.json();
       if (overviewData.clients) setClients(overviewData.clients);
       if (overviewData.totals) setTotals(overviewData.totals);
       if (overviewData.alerts) setAlerts(overviewData.alerts);
       if (overviewData.auditLogs) setAuditLogs(overviewData.auditLogs);
       if (leadsData.leads) setRecentLeads(leadsData.leads);
+      if (teamData.staff) setOsmidaStaff(teamData.staff);
+      if (teamData.current_role) setCurrentAdminRole(teamData.current_role);
     } catch {}
     setOverviewLoading(false);
   }, [session?.access_token]);
@@ -257,6 +271,14 @@ export default function AdminPage() {
           }`}
         >
           Admin Audit Log
+        </button>
+        <button
+          onClick={() => setTab('team')}
+          className={`px-4 py-2 text-sm font-medium rounded-md transition-colors ${
+            tab === 'team' ? 'bg-accent text-white' : 'text-text-secondary hover:text-text-primary'
+          }`}
+        >
+          Osmida Team ({osmidaStaff.length})
         </button>
       </div>
 
@@ -560,6 +582,121 @@ export default function AdminPage() {
                 </div>
               ))}
             </div>
+          )}
+        </div>
+      )}
+
+      {/* ======================== OSMIDA INTERNAL TEAM TAB ======================== */}
+      {tab === 'team' && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div className="lg:col-span-2 bg-card border border-border rounded-xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-border">
+              <h3 className="text-sm font-semibold text-text-primary">Internal Osmida AI Company Team</h3>
+              <p className="text-xs text-text-muted">Manage internal Super Admins, Support Engineers, and Onboarding Specialists</p>
+            </div>
+            <div className="divide-y divide-border">
+              {osmidaStaff.map((s) => (
+                <div key={s.id} className="p-4 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-sm font-semibold text-text-primary">{s.name}</span>
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                        s.role === 'osmida_admin'
+                          ? 'bg-saffron/15 text-saffron'
+                          : s.role === 'osmida_support'
+                          ? 'bg-accent/15 text-accent'
+                          : 'bg-emerald-500/15 text-emerald-400'
+                      }`}>
+                        {s.role.replace('osmida_', '')}
+                      </span>
+                    </div>
+                    <p className="text-xs text-text-muted mt-0.5">{s.email}</p>
+                  </div>
+                  {currentAdminRole === 'osmida_admin' && s.id !== user?.id && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!window.confirm(`Remove internal Osmida staff "${s.email}"?`)) return;
+                        const res = await fetch(`/api/admin/team?userId=${s.id}`, {
+                          method: 'DELETE',
+                          headers: { Authorization: `Bearer ${session?.access_token}` },
+                        });
+                        if (res.ok) fetchOverview();
+                      }}
+                      className="p-1.5 rounded-lg text-text-muted hover:text-hot hover:bg-hot/10 cursor-pointer"
+                      title="Remove internal staff"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {currentAdminRole === 'osmida_admin' && (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setSavingStaff(true);
+                setStaffMsg(null);
+                try {
+                  const res = await fetch('/api/admin/team', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session?.access_token}` },
+                    body: JSON.stringify({ name: staffName, email: staffEmail, password: staffPassword, role: staffRole }),
+                  });
+                  const data = await res.json();
+                  if (!res.ok) {
+                    setStaffMsg({ type: 'error', text: data.error || 'Failed to add staff' });
+                  } else {
+                    setStaffMsg({ type: 'success', text: `Added ${staffEmail}` });
+                    setStaffName(''); setStaffEmail(''); setStaffPassword('');
+                    fetchOverview();
+                  }
+                } catch {
+                  setStaffMsg({ type: 'error', text: 'Network error' });
+                }
+                setSavingStaff(false);
+              }}
+              className="bg-card border border-border rounded-xl p-5 space-y-3 h-fit"
+            >
+              <h3 className="text-sm font-semibold text-text-primary flex items-center gap-2">
+                <UserPlus className="w-4 h-4 text-accent" />
+                Add Osmida Staff
+              </h3>
+              <div>
+                <label className="block text-xs text-text-muted mb-1">Role</label>
+                <select value={staffRole} onChange={(e) => setStaffRole(e.target.value as any)}
+                  className="w-full bg-secondary border border-border rounded-lg px-3 py-2 text-xs text-text-primary">
+                  <option value="osmida_support">Support Engineer</option>
+                  <option value="osmida_onboarding">Onboarding Specialist</option>
+                  <option value="osmida_admin">Super Admin (Founder)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs text-text-muted mb-1">Full Name *</label>
+                <input type="text" required value={staffName} onChange={(e) => setStaffName(e.target.value)}
+                  className="w-full bg-secondary border border-border rounded-lg px-3 py-2 text-xs text-text-primary" />
+              </div>
+              <div>
+                <label className="block text-xs text-text-muted mb-1">Email *</label>
+                <input type="email" required value={staffEmail} onChange={(e) => setStaffEmail(e.target.value)}
+                  className="w-full bg-secondary border border-border rounded-lg px-3 py-2 text-xs text-text-primary" />
+              </div>
+              <div>
+                <label className="block text-xs text-text-muted mb-1">Password * (min 6 chars)</label>
+                <input type="password" required minLength={6} value={staffPassword} onChange={(e) => setStaffPassword(e.target.value)}
+                  className="w-full bg-secondary border border-border rounded-lg px-3 py-2 text-xs text-text-primary" />
+              </div>
+              {staffMsg && (
+                <p className={`text-xs ${staffMsg.type === 'success' ? 'text-success' : 'text-hot'}`}>{staffMsg.text}</p>
+              )}
+              <button type="submit" disabled={savingStaff}
+                className="w-full bg-accent hover:bg-accent/90 text-white py-2 rounded-lg text-xs font-bold disabled:opacity-50 cursor-pointer">
+                {savingStaff ? 'Creating...' : 'Create Osmida Staff'}
+              </button>
+            </form>
           )}
         </div>
       )}
