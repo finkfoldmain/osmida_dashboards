@@ -79,6 +79,15 @@ export default function LeadDetailPage() {
   const [sendingMessage, setSendingMessage] = useState(false);
   const [messageError, setMessageError] = useState<string | null>(null);
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>('site_visit_reminder');
+  const [coachLoading, setCoachLoading] = useState(false);
+  const [coachError, setCoachError] = useState<string | null>(null);
+  const [coachResult, setCoachResult] = useState<{
+    buyer_intent: string;
+    key_gap: string;
+    closing_tips: string[];
+    suggested_reply: string;
+    source: string;
+  } | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
@@ -435,6 +444,32 @@ export default function LeadDetailPage() {
     }
   }
 
+  async function handleAnalyzeLead() {
+    if (!lead || !session?.access_token) return;
+    setCoachLoading(true);
+    setCoachError(null);
+    try {
+      const res = await fetch('/api/ai/lead-coach', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({ leadId: lead.id }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setCoachError(data.error || 'Could not analyze conversation');
+      } else {
+        setCoachResult(data);
+      }
+    } catch {
+      setCoachError('Network error analyzing lead');
+    } finally {
+      setCoachLoading(false);
+    }
+  }
+
   if (loading) {
     return (
       <div className="flex items-center justify-center py-20">
@@ -606,6 +641,77 @@ export default function LeadDetailPage() {
                 )}
               </button>
             </div>
+          </div>
+
+          {/* AI Deal Closer Coach */}
+          <div className="bg-card border border-accent/30 rounded-xl p-4 sm:p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs sm:text-sm font-bold text-text-primary flex items-center gap-1.5">
+                  <Sparkles className="w-4 h-4 text-accent" />
+                  AI Deal Closer Coach
+                </h3>
+                <p className="text-[11px] text-text-muted">Analyze chat & get tailored tips to close faster</p>
+              </div>
+              <button
+                type="button"
+                onClick={handleAnalyzeLead}
+                disabled={coachLoading}
+                className="px-3 py-1.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
+              >
+                {coachLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                <span>{coachResult ? 'Re-Analyze' : 'Analyze Chat'}</span>
+              </button>
+            </div>
+
+            {coachError && (
+              <p className="text-xs text-hot">{coachError}</p>
+            )}
+
+            {coachResult && (
+              <div className="space-y-3 pt-1">
+                <div className="p-2.5 rounded-lg bg-secondary border border-border space-y-1.5 text-xs">
+                  <p className="text-text-secondary">
+                    <span className="font-semibold text-text-primary">Buyer Intent:</span> {coachResult.buyer_intent}
+                  </p>
+                  <p className="text-text-secondary">
+                    <span className="font-semibold text-warm">Key Gap:</span> {coachResult.key_gap}
+                  </p>
+                </div>
+
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-text-muted mb-1.5">
+                    Closing Tips
+                  </p>
+                  <ul className="space-y-1.5 text-xs text-text-secondary">
+                    {coachResult.closing_tips.map((tip, idx) => (
+                      <li key={idx} className="flex items-start gap-2">
+                        <span className="w-4 h-4 rounded-full bg-accent/15 text-accent text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">
+                          {idx + 1}
+                        </span>
+                        <span>{tip}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                {coachResult.suggested_reply && (
+                  <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/25 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-emerald-400">Suggested WhatsApp Reply</span>
+                      <button
+                        type="button"
+                        onClick={() => setReplyText(coachResult.suggested_reply)}
+                        className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold cursor-pointer transition-colors"
+                      >
+                        Use Reply
+                      </button>
+                    </div>
+                    <p className="text-xs text-text-primary leading-relaxed">{coachResult.suggested_reply}</p>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Site Visits Section */}
