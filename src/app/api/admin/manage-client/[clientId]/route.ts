@@ -1,12 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabase-admin';
-import { verifyAdmin } from '@/lib/verify-admin';
+import { verifyAdmin, verifyAdminWithRole } from '@/lib/verify-admin';
 import { logAuditEvent } from '@/lib/audit';
 
-// DELETE — deactivate or delete a client
+// DELETE — deactivate or delete a client (Super Admin only)
 export async function DELETE(req: NextRequest, { params }: { params: Promise<{ clientId: string }> }) {
-  const adminUserId = await verifyAdmin(req);
-  if (!adminUserId) return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
+  const admin = await verifyAdminWithRole(req);
+  if (!admin) return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
+  if (admin.role !== 'osmida_admin') {
+    return NextResponse.json({ error: 'Only Super Admins can deactivate or delete clients' }, { status: 403 });
+  }
+  const adminUserId = admin.userId;
 
   const { clientId } = await params;
   const { searchParams } = new URL(req.url);
@@ -84,12 +88,24 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ c
 
 // PATCH — update client details or reset credentials
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ clientId: string }> }) {
-  const adminUserId = await verifyAdmin(req);
-  if (!adminUserId) return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
+  const admin = await verifyAdminWithRole(req);
+  if (!admin) return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
+  const adminUserId = admin.userId;
 
   const { clientId } = await params;
   const body = await req.json();
   const db = getSupabaseAdmin(req);
+
+  // Enforce Super Admin only for billing/plan changes
+  const touchesBilling =
+    body.plan_name !== undefined ||
+    body.monthly_fee !== undefined ||
+    body.billing_status !== undefined ||
+    body.renewal_date !== undefined;
+
+  if (touchesBilling && admin.role !== 'osmida_admin') {
+    return NextResponse.json({ error: 'Only Super Admins can modify client billing or plans' }, { status: 403 });
+  }
 
   try {
     const updates: Record<string, unknown> = {};
