@@ -118,7 +118,16 @@ interface PropertyOption {
 export default function SettingsPage() {
   const { client, user, session, userRole, propertyId, isAdmin, isImpersonating } = useAuth();
   const isOwnerOrAdmin = userRole === 'owner' || isAdmin;
-  const [activeTab, setActiveTab] = useState<'team' | 'properties' | 'ai_engine' | 'security'>('team');
+  const isAgentUser = userRole === 'agent';
+  const [activeTab, setActiveTab] = useState<'team' | 'properties' | 'ai_engine' | 'security'>(
+    userRole === 'agent' ? 'security' : 'team'
+  );
+
+  useEffect(() => {
+    if (isAgentUser && activeTab !== 'security') {
+      setActiveTab('security');
+    }
+  }, [isAgentUser, activeTab]);
 
   // Team state
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
@@ -620,25 +629,6 @@ export default function SettingsPage() {
     );
   }
 
-  // Role Access Guard: Sales agents are strictly restricted from company administration
-  if (userRole === 'agent') {
-    return (
-      <div className="py-20 text-center max-w-md mx-auto space-y-3">
-        <ShieldCheck className="w-12 h-12 text-warm mx-auto opacity-60" />
-        <h2 className="text-lg font-bold text-text-primary">Restricted Access</h2>
-        <p className="text-xs text-text-muted">
-          Sales agent accounts do not have administrative privileges to modify company settings, team staff, or bot parameters.
-        </p>
-        <button
-          onClick={() => window.location.href = '/dashboard/leads'}
-          className="bg-accent/15 border border-accent/30 text-accent hover:bg-accent/25 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-all"
-        >
-          Return to My Leads
-        </button>
-      </div>
-    );
-  }
-
   return (
     <div className="space-y-6 max-w-5xl">
       {/* Header */}
@@ -646,10 +636,12 @@ export default function SettingsPage() {
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-text-primary flex items-center gap-2">
             <SettingsIcon className="w-6 h-6 text-accent" />
-            Company & Team Settings
+            {isAgentUser ? 'Account & Security' : 'Company & Team Settings'}
           </h1>
           <p className="text-xs sm:text-sm text-text-muted mt-0.5">
-            Manage your sales agents, project managers, and automated WhatsApp bot controls
+            {isAgentUser
+              ? 'Manage your portal login password and account security'
+              : 'Manage your sales agents, project managers, and automated WhatsApp bot controls'}
           </p>
         </div>
 
@@ -680,29 +672,33 @@ export default function SettingsPage() {
 
       {/* Tabs */}
       <div className="flex border-b border-border gap-2">
-        <button
-          onClick={() => setActiveTab('team')}
-          className={`flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold border-b-2 transition-all cursor-pointer ${
-            activeTab === 'team'
-              ? 'border-accent text-accent'
-              : 'border-transparent text-text-muted hover:text-text-primary'
-          }`}
-        >
-          <Users className="w-4 h-4" />
-          <span>Team & Staff Roles ({teamMembers.length})</span>
-        </button>
+        {!isAgentUser && (
+          <>
+            <button
+              onClick={() => setActiveTab('team')}
+              className={`flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold border-b-2 transition-all cursor-pointer ${
+                activeTab === 'team'
+                  ? 'border-accent text-accent'
+                  : 'border-transparent text-text-muted hover:text-text-primary'
+              }`}
+            >
+              <Users className="w-4 h-4" />
+              <span>Team & Staff Roles ({teamMembers.length})</span>
+            </button>
 
-        <button
-          onClick={() => { setActiveTab('properties'); fetchVentures(); }}
-          className={`flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold border-b-2 transition-all cursor-pointer ${
-            activeTab === 'properties'
-              ? 'border-accent text-accent'
-              : 'border-transparent text-text-muted hover:text-text-primary'
-          }`}
-        >
-          <Building className="w-4 h-4" />
-          <span>Ventures & Inventory ({ventureList.length || properties.length})</span>
-        </button>
+            <button
+              onClick={() => { setActiveTab('properties'); fetchVentures(); }}
+              className={`flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold border-b-2 transition-all cursor-pointer ${
+                activeTab === 'properties'
+                  ? 'border-accent text-accent'
+                  : 'border-transparent text-text-muted hover:text-text-primary'
+              }`}
+            >
+              <Building className="w-4 h-4" />
+              <span>Ventures & Inventory ({ventureList.length || properties.length})</span>
+            </button>
+          </>
+        )}
 
         {isOwnerOrAdmin && (
         <button

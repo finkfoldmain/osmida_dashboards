@@ -123,9 +123,7 @@ export default function Sidebar({ mobileOpen, onClose }: SidebarProps) {
           })
         ) : (
           // Client & Impersonation navigation
-          clientNavItems
-            .filter((item) => userRole !== 'agent' || item.href !== '/dashboard/settings')
-            .map((item) => {
+          clientNavItems.map((item) => {
               const isActive = pathname === item.href ||
                 (item.href !== '/dashboard' && pathname.startsWith(item.href));
               return (

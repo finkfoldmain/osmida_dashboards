@@ -895,8 +895,8 @@ export default function VisitsPage() {
               {/* Status Update Quick Action */}
               <div className="p-3 bg-secondary/50 rounded-xl border border-border">
                 <label className="text-xs text-text-muted block mb-1.5 font-medium">Update Visit Outcome</label>
-                <div className="grid grid-cols-4 gap-1.5">
-                  {(['scheduled', 'completed', 'cancelled', 'no_show'] as const).map((st) => (
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                  {(['scheduled', 'confirmed', 'completed', 'cancelled', 'no_show'] as const).map((st) => (
                     <button
                       key={st}
                       onClick={() => updateVisitStatus(selectedVisitor.id, st)}
