@@ -19,6 +19,8 @@ export interface Lead {
   last_contacted_at: string | null;
   agent_id: string | null;
   bot_paused: boolean;
+  handoff_reason?: string | null;
+  handoff_at?: string | null;
   opted_out: boolean;
   drip_step: number | null;
   property_id?: string | null;

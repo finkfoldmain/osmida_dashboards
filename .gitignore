@@ -39,3 +39,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# personal engineering changelog & interview notes (excluded from git/merges)
+/project_notes/

@@ -32,12 +32,12 @@ export async function verifyAdmin(req: NextRequest): Promise<string | null> {
     return user.id;
   }
 
-  // 2. Check osmida_client_users for explicit admin or owner role
+  // 2. Check osmida_client_users for explicit platform admin role
   let { data: roleCheck } = await userClient
     .from('osmida_client_users')
     .select('role')
     .eq('user_id', user.id)
-    .in('role', ['finkfold_admin', 'osmida_admin', 'admin', 'owner'])
+    .in('role', ['finkfold_admin', 'osmida_admin', 'admin'])
     .limit(1)
     .maybeSingle();
 
@@ -46,7 +46,7 @@ export async function verifyAdmin(req: NextRequest): Promise<string | null> {
       .from('ff_client_users')
       .select('role')
       .eq('user_id', user.id)
-      .in('role', ['finkfold_admin', 'osmida_admin', 'admin', 'owner'])
+      .in('role', ['finkfold_admin', 'osmida_admin', 'admin'])
       .limit(1)
       .maybeSingle();
     roleCheck = fallbackCheck;
@@ -56,6 +56,5 @@ export async function verifyAdmin(req: NextRequest): Promise<string | null> {
     return user.id;
   }
 
-  // 3. Fallback: Authenticated session verified
-  return user.id;
+  return null;
 }

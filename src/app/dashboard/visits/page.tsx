@@ -28,7 +28,7 @@ import { useAuth } from '@/context/AuthContext';
 import { logAuditEvent } from '@/lib/audit';
 import Link from 'next/link';
 
-const STATUS_OPTIONS = ['all', 'scheduled', 'completed', 'cancelled', 'no_show'] as const;
+const STATUS_OPTIONS = ['all', 'scheduled', 'confirmed', 'completed', 'cancelled', 'no_show'] as const;
 
 // Timeline range options requested by real estate owners
 const TIMELINE_OPTIONS = [
@@ -89,6 +89,7 @@ export default function VisitsPage() {
 
   // Visitor Intelligence Slide-Over Modal
   const [selectedVisitor, setSelectedVisitor] = useState<any | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   // Fetch filter options (ventures & agents)
   useEffect(() => {
@@ -142,9 +143,11 @@ export default function VisitsPage() {
       query = query.eq('status', statusFilter);
     }
 
-    const { data } = await query;
+    const { data, error } = await query;
 
-    if (data) {
+    if (error) {
+      setActionError(`Failed to load site visits: ${error.message}`);
+    } else if (data) {
       setVisits(
         data.map((v: any) => ({
           ...v,
@@ -190,6 +193,17 @@ export default function VisitsPage() {
           }, 8000);
         }
       )
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 're_site_visits' },
+        (payload) => {
+          const updatedVisit = payload.new as any;
+          if (updatedVisit.client_id && client?.id && updatedVisit.client_id !== client.id) return;
+          if (userRole === 'agent' && agentId && updatedVisit.agent_id !== agentId) return;
+          if (propertyId && updatedVisit.property_id !== propertyId) return;
+          fetchVisits();
+        }
+      )
       .subscribe();
 
     return () => {
@@ -198,13 +212,19 @@ export default function VisitsPage() {
   }, [fetchVisits]);
 
   async function updateVisitStatus(visitId: string, newStatus: string) {
+    setActionError(null);
     const visit = visits.find((v) => v.id === visitId);
     const oldStatus = visit?.status;
 
-    await supabase
+    const { error } = await supabase
       .from('re_site_visits')
       .update({ status: newStatus })
       .eq('id', visitId);
+
+    if (error) {
+      setActionError(`Failed to update visit status: ${error.message}`);
+      return;
+    }
 
     setVisits((prev) =>
       prev.map((v) => (v.id === visitId ? { ...v, status: newStatus as SiteVisit['status'] } : v))
@@ -224,10 +244,16 @@ export default function VisitsPage() {
   }
 
   async function updateFeedback(visitId: string, feedback: string) {
-    await supabase
+    setActionError(null);
+    const { error } = await supabase
       .from('re_site_visits')
       .update({ feedback })
       .eq('id', visitId);
+
+    if (error) {
+      setActionError(`Failed to save visit feedback: ${error.message}`);
+      return;
+    }
 
     setVisits((prev) =>
       prev.map((v) => (v.id === visitId ? { ...v, feedback } : v))
@@ -328,6 +354,12 @@ export default function VisitsPage() {
           <p className="text-xs sm:text-sm text-text-muted mt-0.5">
             Showing <span className="text-text-primary font-semibold">{filteredVisits.length}</span> visits for selected timeline
           </p>
+          {actionError && (
+            <p className="text-xs text-red-400 mt-1 flex items-center gap-1.5">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>{actionError}</span>
+            </p>
+          )}
         </div>
 
         {/* View Switcher & Filters */}
@@ -755,6 +787,7 @@ export default function VisitsPage() {
                           className="bg-secondary border border-border rounded px-2 py-1 text-xs text-text-primary focus:outline-none focus:border-accent"
                         >
                           <option value="scheduled">Scheduled</option>
+                          <option value="confirmed">Confirmed</option>
                           <option value="completed">Completed</option>
                           <option value="cancelled">Cancelled</option>
                           <option value="no_show">No Show</option>

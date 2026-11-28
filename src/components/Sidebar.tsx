@@ -26,7 +26,6 @@ const clientNavItems = [
 
 const adminNavItems = [
   { href: '/dashboard/admin', label: 'Admin Panel', icon: ShieldCheck },
-  { href: '/dashboard/settings', label: 'Platform Settings', icon: Settings },
 ];
 
 interface SidebarProps {

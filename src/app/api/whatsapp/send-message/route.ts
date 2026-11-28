@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { getSupabaseAdmin } from '@/lib/supabase-admin';
 import { logAuditEvent } from '@/lib/audit';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
@@ -108,7 +109,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Message content cannot be empty' }, { status: 400 });
     }
 
-    // 4. Append to Conversation History
+    // 4. Append to Conversation History (using n8n's "client_id:wa_from" session_id so bot memory stays in sync)
     const newContextEntry = {
       role: 'assistant',
       sender_type: 'human_agent',
@@ -118,11 +119,15 @@ export async function POST(req: NextRequest) {
       meta_window_status: isWithin24Hours ? 'within_24h_session' : 'template_re_engagement',
     };
 
-    // Store in osmida_chat_history
+    const dbAdmin = getSupabaseAdmin(req);
+    const digitsOnly = (lead.phone || '').replace(/\D/g, '');
+    const sessionKey = digitsOnly ? `${lead.client_id}:${digitsOnly}` : lead.id;
+
     try {
-      await userClient.from('osmida_chat_history').insert({
-        session_id: lead.id,
+      await dbAdmin.from('osmida_chat_history').insert({
+        session_id: sessionKey,
         message: {
+          type: 'ai',
           role: 'assistant',
           sender_type: 'human_agent',
           content: finalMessage,
@@ -134,45 +139,73 @@ export async function POST(req: NextRequest) {
       console.warn('Could not insert into osmida_chat_history:', chatErr);
     }
 
-    // Try storing in re_lead_conversations if table exists
-    try {
-      const { data: existingConvo } = await userClient
-        .from('re_lead_conversations')
-        .select('context')
-        .eq('lead_id', leadId)
-        .maybeSingle();
+    // 5. Fetch client credentials & pause settings, then auto-pause AI bot (with 24h safety timeout)
+    const { data: clientCreds } = await dbAdmin
+      .from('osmida_clients')
+      .select('whatsapp_phone_number_id, waba_access_token, graph_api_version, template_language, handoff_pause_hours')
+      .eq('id', lead.client_id)
+      .maybeSingle();
 
-      const previousContext = Array.isArray(existingConvo?.context) ? existingConvo.context : [];
-      const updatedContext = [...previousContext, newContextEntry];
+    const pauseHours = Number(clientCreds?.handoff_pause_hours) > 0 ? Number(clientCreds?.handoff_pause_hours) : 24;
+    const pausedUntil = new Date(now.getTime() + pauseHours * 60 * 60 * 1000).toISOString();
 
-      await userClient.from('re_lead_conversations').upsert({
-        lead_id: lead.id,
-        client_id: lead.client_id,
-        context: updatedContext,
-        last_message_at: now.toISOString(),
-      });
-    } catch (convoErr) {
-      console.warn('re_lead_conversations write skipped/failed:', convoErr);
-    }
-
-    // 5. Update Lead: Auto-pause AI bot so it doesn't double-reply to human takeover
-    await userClient
+    await dbAdmin
       .from('re_buyer_leads')
       .update({
         bot_paused: true,
+        bot_paused_until: pausedUntil,
         handoff_reason: 'Sales representative sent manual WhatsApp message',
         handoff_at: now.toISOString(),
         last_contacted_at: now.toISOString(),
       })
       .eq('id', lead.id);
 
-    // 6. Dispatch to Outbound WhatsApp Webhook (Meta API or n8n)
-    const outboundWebhook = process.env.WHATSAPP_OUTBOUND_WEBHOOK_URL;
+    // 6. Dispatch Directly via Meta WhatsApp Cloud API (using client's saved phone_number_id & token)
     let dispatchStatus = 'simulated';
+    let waMessageId: string | null = null;
+    let sendError: string | null = null;
 
-    if (outboundWebhook && lead.phone) {
+    const { data: secretCreds } = await dbAdmin
+      .from('osmida_client_secrets')
+      .select('waba_access_token')
+      .eq('client_id', lead.client_id)
+      .maybeSingle();
+
+    const waToken = secretCreds?.waba_access_token || clientCreds?.waba_access_token;
+    const phoneNumberId = clientCreds?.whatsapp_phone_number_id;
+    const graphVersion = clientCreds?.graph_api_version || 'v21.0';
+
+    if (waToken && phoneNumberId && digitsOnly) {
       try {
-        await fetch(outboundWebhook, {
+        const waRes = await fetch(`https://graph.facebook.com/${graphVersion}/${phoneNumberId}/messages`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${waToken}`,
+          },
+          body: JSON.stringify({
+            messaging_product: 'whatsapp',
+            recipient_type: 'individual',
+            to: digitsOnly,
+            type: 'text',
+            text: { preview_url: false, body: finalMessage.slice(0, 4000) },
+          }),
+        });
+        const waJson = await waRes.json();
+        if (waRes.ok && waJson?.messages?.[0]?.id) {
+          dispatchStatus = 'sent_via_meta';
+          waMessageId = waJson.messages[0].id;
+        } else {
+          dispatchStatus = 'meta_send_failed';
+          sendError = waJson?.error?.message || JSON.stringify(waJson);
+        }
+      } catch (metaErr: any) {
+        dispatchStatus = 'meta_send_failed';
+        sendError = metaErr?.message || 'Meta API error';
+      }
+    } else if (process.env.WHATSAPP_OUTBOUND_WEBHOOK_URL && lead.phone) {
+      try {
+        await fetch(process.env.WHATSAPP_OUTBOUND_WEBHOOK_URL, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -188,11 +221,24 @@ export async function POST(req: NextRequest) {
           }),
         });
         dispatchStatus = 'dispatched_to_webhook';
-      } catch (webhookErr) {
-        console.error('Failed to trigger WhatsApp outbound webhook:', webhookErr);
+      } catch {
         dispatchStatus = 'webhook_failed';
       }
     }
+
+    // Log outbound message in osmida_message_log
+    try {
+      await dbAdmin.from('osmida_message_log').insert({
+        client_id: lead.client_id,
+        phone: digitsOnly || lead.phone,
+        direction: 'out',
+        wa_message_id: waMessageId,
+        msg_type: 'text',
+        body: finalMessage,
+        status: dispatchStatus === 'sent_via_meta' ? 'sent' : dispatchStatus === 'simulated' ? 'simulated' : 'failed',
+        error: sendError,
+      });
+    } catch {}
 
     // 7. Log enterprise audit trail
     await logAuditEvent({

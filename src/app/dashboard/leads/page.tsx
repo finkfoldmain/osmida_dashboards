@@ -77,11 +77,11 @@ export default function LeadsPage() {
       query = query.eq('agent_id', agentFilter);
     }
 
-    // Scoped queries: if project manager, strictly limit to their venture
+    // Scoped queries: if project manager, strictly limit to their venture (supports both property_id & n8n focus_property_id)
     if (propertyId) {
-      query = query.eq('property_id', propertyId);
+      query = query.or(`property_id.eq.${propertyId},focus_property_id.eq.${propertyId}`);
     } else if (ventureFilter !== 'all') {
-      query = query.eq('property_id', ventureFilter);
+      query = query.or(`property_id.eq.${ventureFilter},focus_property_id.eq.${ventureFilter}`);
     }
 
     if (scoreFilter !== 'all') query = query.eq('lead_score', scoreFilter);

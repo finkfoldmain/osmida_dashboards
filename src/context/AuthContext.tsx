@@ -56,7 +56,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setSession(session);
       setUser(session?.user ?? null);
       if (session?.user) {
-        fetchClient(session.user.id);
+        fetchClient(session.user.id, session.user);
       } else {
         setLoading(false);
       }
@@ -67,7 +67,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setSession(session);
         setUser(session?.user ?? null);
         if (session?.user) {
-          fetchClient(session.user.id);
+          fetchClient(session.user.id, session.user);
         } else {
           setClient(null);
           setRealClient(null);
@@ -84,9 +84,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => subscription.unsubscribe();
   }, []);
 
-  async function fetchClient(userId: string) {
+  async function fetchClient(userId: string, authUser?: any) {
     try {
-      const currentUser = session?.user;
+      const currentUser = authUser || session?.user;
       const userEmail = (currentUser?.email || '').toLowerCase().trim();
       const isMasterAdmin =
         userEmail === 'kirankumarkotapuri200@gmail.com' ||
@@ -174,18 +174,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       if (mappings && mappings.length > 0) {
-        // Check if any mapping has admin role or owner
+        // Check if any mapping has explicit platform admin role (NEVER treat 'owner' as platform admin)
         const adminMapping = mappings.find(
           (m) =>
             m.role === 'finkfold_admin' ||
             m.role === 'osmida_admin' ||
-            m.role === 'admin' ||
-            m.role === 'owner'
+            m.role === 'admin'
         );
         const userIsAdmin = !!adminMapping;
         setIsAdmin(userIsAdmin);
 
-        const clientMapping = adminMapping || mappings[0];
+        const clientMapping = adminMapping || mappings.find((m) => m.role === 'owner') || mappings[0];
         setUserRole(clientMapping?.role || null);
         setAgentId((clientMapping as any)?.agent_id || null);
         setPropertyId((clientMapping as any)?.property_id || null);

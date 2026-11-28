@@ -65,16 +65,16 @@ export async function GET(req: NextRequest) {
   try {
     const { data: properties, error } = await db
       .from('re_properties')
-      .select('id, title, property_type, area, bhk_config, price_min, price_max, status, created_at')
+      .select('id, title, property_type, purpose, area, city, bhk_config, sqft, price_min, price_max, price_unit, status, rera_number, approval_type, possession_date, facing, description, brochure_url, photo_urls, video_360_url, location_address, maps_url, location_lat, location_lng, amenities, aliases, created_at')
       .eq('client_id', clientId)
       .order('created_at', { ascending: false });
 
     if (error) throw error;
 
-    // Get lead interest count for each property
+    // Get lead interest count for each property (supports property_id & focus_property_id)
     const { data: leads } = await db
       .from('re_buyer_leads')
-      .select('property_id')
+      .select('property_id, focus_property_id')
       .eq('client_id', clientId);
 
     // Get visits count for each property
@@ -85,7 +85,7 @@ export async function GET(req: NextRequest) {
 
     const enriched = (properties || []).map((p) => ({
       ...p,
-      total_leads: (leads || []).filter((l) => l.property_id === p.id).length,
+      total_leads: (leads || []).filter((l) => l.property_id === p.id || l.focus_property_id === p.id).length,
       total_visits: (visits || []).filter((v) => v.property_id === p.id).length,
     }));
 
@@ -114,11 +114,30 @@ export async function POST(req: NextRequest) {
   const {
     title,
     property_type = 'apartment',
+    purpose,
     area,
+    city = 'Nellore',
     bhk_config,
+    sqft,
     price_min,
     price_max,
+    price_unit,
+    price_per_sqft,
     status = 'available',
+    rera_number,
+    approval_type,
+    possession_date,
+    facing,
+    description,
+    brochure_url,
+    photo_urls = [],
+    video_360_url,
+    location_address,
+    maps_url,
+    location_lat,
+    location_lng,
+    amenities = [],
+    aliases = [],
   } = body;
 
   if (!title?.trim()) {
@@ -126,22 +145,75 @@ export async function POST(req: NextRequest) {
   }
 
   try {
+    const insertPayload: Record<string, any> = {
+      client_id: clientId,
+      title: title.trim(),
+      property_type,
+      area: area?.trim() || null,
+      city: city?.trim() || 'Nellore',
+      bhk_config: bhk_config?.trim() || null,
+      sqft: sqft ? Number(sqft) : null,
+      price_min: price_min ? Number(price_min) : null,
+      price_max: price_max ? Number(price_max) : null,
+      price_per_sqft: price_per_sqft ? Number(price_per_sqft) : null,
+      status,
+      rera_number: rera_number?.trim() || null,
+      approval_type: approval_type?.trim() || null,
+      possession_date: possession_date?.trim() || null,
+      facing: facing?.trim() || null,
+      description: description?.trim() || null,
+      brochure_url: brochure_url?.trim() || null,
+      photo_urls: Array.isArray(photo_urls) && photo_urls.length > 0 ? photo_urls : null,
+      video_360_url: video_360_url?.trim() || null,
+      location_address: location_address?.trim() || null,
+      maps_url: maps_url?.trim() || null,
+      location_lat: location_lat ? Number(location_lat) : null,
+      location_lng: location_lng ? Number(location_lng) : null,
+      amenities: Array.isArray(amenities) ? amenities : [],
+      aliases: Array.isArray(aliases) ? aliases : [],
+    };
+    if (purpose) insertPayload.purpose = purpose;
+    if (price_unit) insertPayload.price_unit = price_unit;
+
     const { data: newProp, error } = await db
       .from('re_properties')
-      .insert({
-        client_id: clientId,
-        title: title.trim(),
-        property_type,
-        area: area?.trim() || null,
-        bhk_config: bhk_config?.trim() || null,
-        price_min: price_min ? Number(price_min) : null,
-        price_max: price_max ? Number(price_max) : null,
-        status,
-      })
+      .insert(insertPayload)
       .select()
       .single();
 
     if (error) throw error;
+
+    // Also register photos & brochure in re_property_media if present
+    const mediaRows: any[] = [];
+    if (Array.isArray(photo_urls)) {
+      photo_urls.forEach((url: string, idx: number) => {
+        if (url?.trim()) {
+          mediaRows.push({
+            client_id: clientId,
+            property_id: newProp.id,
+            kind: 'image',
+            category: 'gallery',
+            url: url.trim(),
+            sort_order: idx + 1,
+            is_active: true,
+          });
+        }
+      });
+    }
+    if (brochure_url?.trim()) {
+      mediaRows.push({
+        client_id: clientId,
+        property_id: newProp.id,
+        kind: 'document',
+        category: 'brochure',
+        url: brochure_url.trim(),
+        sort_order: 1,
+        is_active: true,
+      });
+    }
+    if (mediaRows.length > 0) {
+      await db.from('re_property_media').insert(mediaRows);
+    }
 
     await logAuditEvent({
       clientId,

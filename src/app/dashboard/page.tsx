@@ -51,34 +51,56 @@ export default function DashboardExecutivePage() {
 
   // Selected visit for quick intel modal
   const [selectedVisit, setSelectedVisit] = useState<SiteVisit | null>(null);
+  const [assignedVentureTitle, setAssignedVentureTitle] = useState<string | null>(null);
 
-  // Fetch AI status from localStorage or client preferences
+  // Resolve assigned venture title for Project Managers
   useEffect(() => {
-    if (client?.id) {
-      const stored = localStorage.getItem(`osmida_ai_paused_${client.id}`);
-      if (stored !== null) {
-        setAiPaused(stored === 'true');
-      }
+    if (userRole === 'manager' && propertyId) {
+      supabase
+        .from('re_properties')
+        .select('title')
+        .eq('id', propertyId)
+        .maybeSingle()
+        .then(({ data }) => {
+          if (data?.title) setAssignedVentureTitle(data.title);
+        });
+    } else {
+      setAssignedVentureTitle(null);
     }
-  }, [client?.id]);
+  }, [userRole, propertyId]);
+
+  // Sync AI status from Supabase osmida_clients.ai_bot_active
+  useEffect(() => {
+    if (!client?.id) return;
+    setAiPaused(client.ai_bot_active === false);
+    supabase
+      .from('osmida_clients')
+      .select('ai_bot_active')
+      .eq('id', client.id)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (data && typeof data.ai_bot_active === 'boolean') {
+          setAiPaused(!data.ai_bot_active);
+        }
+      });
+  }, [client?.id, client?.ai_bot_active]);
 
   const loadDashboardData = useCallback(async () => {
     if (!client?.id) return;
     setLoading(true);
 
     try {
-      // 1. Fetch recent leads
+      // 1. Fetch all scoped leads for accurate KPIs
       let leadsQuery = supabase
         .from('re_buyer_leads')
         .select('*, re_properties(title), re_agents(name)')
         .eq('client_id', client.id)
-        .order('created_at', { ascending: false })
-        .limit(20);
+        .order('created_at', { ascending: false });
 
       if (userRole === 'agent' && agentId) {
         leadsQuery = leadsQuery.eq('agent_id', agentId);
       } else if (userRole === 'manager' && propertyId) {
-        leadsQuery = leadsQuery.eq('property_id', propertyId);
+        leadsQuery = leadsQuery.or(`property_id.eq.${propertyId},focus_property_id.eq.${propertyId}`);
       }
 
       const { data: leadsData } = await leadsQuery;
@@ -131,18 +153,50 @@ export default function DashboardExecutivePage() {
     loadDashboardData();
   }, [loadDashboardData]);
 
-  // Handle master AI pause toggle
+  // Realtime auto-refresh when n8n creates/updates leads or site visits
+  useEffect(() => {
+    if (!client?.id) return;
+    const channel = supabase
+      .channel(`dashboard-live-${client.id}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 're_buyer_leads', filter: `client_id=eq.${client.id}` },
+        () => { loadDashboardData(); }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 're_site_visits', filter: `client_id=eq.${client.id}` },
+        () => { loadDashboardData(); }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [client?.id, loadDashboardData]);
+
+  // Handle master AI pause toggle (persists to osmida_clients.ai_bot_active for n8n)
   async function toggleAiStatus(action: 'pause' | 'resume') {
     if (!client?.id) return;
     setPausingBot(true);
 
     try {
       const willBePaused = action === 'pause';
-      localStorage.setItem(`osmida_ai_paused_${client.id}`, String(willBePaused));
+      const { error } = await supabase
+        .from('osmida_clients')
+        .update({ ai_bot_active: !willBePaused })
+        .eq('id', client.id);
+
+      if (error) {
+        console.error('Failed to update AI bot status in DB:', error);
+        return;
+      }
+
       setAiPaused(willBePaused);
 
       // Audit log the AI kill switch action
       await logAuditEvent({
+        clientId: client.id,
         action: willBePaused ? 'ai_bot_emergency_paused' : 'ai_bot_resumed',
         entityType: 'client',
         entityId: client.id,
@@ -153,9 +207,6 @@ export default function DashboardExecutivePage() {
           timestamp: new Date().toISOString(),
         },
       });
-
-      // Update in-memory leads state
-      setLeads((prev) => prev.map((l) => ({ ...l, bot_paused: willBePaused })));
     } catch (err) {
       console.error('Error toggling AI switch:', err);
     } finally {
@@ -168,6 +219,39 @@ export default function DashboardExecutivePage() {
   // Key performance calculations
   const totalLeadsCount = leads.length;
   const hotLeads = leads.filter((l) => l.lead_score === 'hot');
+  const handoffLeads = leads.filter((l) => l.bot_paused);
+  const aiHandledCount = leads.filter((l) => !l.bot_paused).length;
+  const aiAutomationRate = totalLeadsCount > 0 ? Math.round((aiHandledCount / totalLeadsCount) * 100) : 100;
+  const [resumingLeadId, setResumingLeadId] = useState<string | null>(null);
+
+  async function handleResumeLeadBot(leadId: string) {
+    if (!client?.id) return;
+    setResumingLeadId(leadId);
+    try {
+      const { error } = await supabase
+        .from('re_buyer_leads')
+        .update({ bot_paused: false, handoff_reason: null, handoff_at: null })
+        .eq('id', leadId)
+        .eq('client_id', client.id);
+
+      if (!error) {
+        setLeads((prev) =>
+          prev.map((l) => (l.id === leadId ? { ...l, bot_paused: false, handoff_reason: null, handoff_at: null } : l))
+        );
+        await logAuditEvent({
+          clientId: client.id,
+          action: 'bot_resumed',
+          entityType: 'lead',
+          entityId: leadId,
+          metadata: { source: 'owner_dashboard_handoff_queue' },
+        });
+      }
+    } catch (err) {
+      console.error('Failed to resume lead bot:', err);
+    } finally {
+      setResumingLeadId(null);
+    }
+  }
   const now = new Date();
 
   // Find upcoming visits (from today onward)
@@ -202,9 +286,17 @@ export default function DashboardExecutivePage() {
               <Sparkles className="w-3 h-3" /> Osmida AI
             </span>
           </div>
-          <p className="text-sm text-text-muted mt-1">
-            {userRole === 'agent' ? 'Your assigned leads & site visits for ' : 'Real-time intelligence for '}
-            <span className="text-text-secondary font-medium">{client?.name || 'Your Ventures'}</span>
+          <p className="text-sm text-text-muted mt-1 flex flex-wrap items-center gap-2">
+            <span>
+              {userRole === 'agent' ? 'Your assigned leads & site visits for ' : 'Real-time intelligence for '}
+              <span className="text-text-secondary font-medium">{client?.name || 'Your Ventures'}</span>
+            </span>
+            {userRole === 'manager' && assignedVentureTitle && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg text-xs font-semibold bg-accent/15 text-accent border border-accent/30">
+                <Building2 className="w-3.5 h-3.5" />
+                {assignedVentureTitle}
+              </span>
+            )}
           </p>
         </div>
 
@@ -218,8 +310,8 @@ export default function DashboardExecutivePage() {
         </button>
       </div>
 
-      {/* 2. INSTANT AI KILL SWITCH / MASTER PAUSE BANNER (Hidden for Sales Agents) */}
-      {userRole !== 'agent' && (
+      {/* 2. INSTANT AI KILL SWITCH / MASTER PAUSE BANNER (Owner / Admin only) */}
+      {(userRole === 'owner' || isAdmin) && (
       <div
         className={`rounded-2xl border p-5 transition-all duration-300 shadow-lg ${
           aiPaused
@@ -358,14 +450,109 @@ export default function DashboardExecutivePage() {
             </div>
           </div>
           <div className="flex items-baseline gap-2">
-            <span className="text-2xl sm:text-3xl font-extrabold text-text-primary">98.4%</span>
-            <span className="text-xs text-green-400 font-semibold bg-green-500/10 px-1.5 py-0.5 rounded">
-              Avg ~6s
+            <span className="text-2xl sm:text-3xl font-extrabold text-text-primary">{aiAutomationRate}%</span>
+            <span className={`text-xs font-semibold px-1.5 py-0.5 rounded ${aiPaused ? 'text-saffron bg-saffron/10' : 'text-green-400 bg-green-500/10'}`}>
+              {aiPaused ? 'Engine Paused' : `${aiHandledCount}/${totalLeadsCount} Active`}
             </span>
           </div>
           <p className="text-xs text-text-muted mt-2">Zero wait-time for prospective buyers</p>
         </div>
       </div>
+
+      {/* 3.5 NEEDS HUMAN ATTENTION — LIVE HANDOFF QUEUE */}
+      {handoffLeads.length > 0 && (
+        <div className="bg-card border border-saffron/40 rounded-xl p-5 shadow-sm">
+          <div className="flex items-center justify-between mb-4">
+            <div className="flex items-center gap-2.5">
+              <div className="p-1.5 bg-saffron/15 text-saffron rounded-lg">
+                <AlertTriangle className="w-4 h-4" />
+              </div>
+              <div>
+                <h2 className="text-base font-semibold text-text-primary flex items-center gap-2">
+                  Needs Human Attention
+                  <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-saffron/20 text-saffron">
+                    {handoffLeads.length}
+                  </span>
+                </h2>
+                <p className="text-xs text-text-muted">
+                  AI paused for these buyers — follow up or hand back to Osmida AI
+                </p>
+              </div>
+            </div>
+            <Link
+              href="/dashboard/leads"
+              className="text-xs font-medium text-accent hover:text-accent-hover flex items-center gap-1"
+            >
+              Manage All <ArrowRight className="w-3.5 h-3.5" />
+            </Link>
+          </div>
+
+          <div className="space-y-2.5">
+            {handoffLeads.slice(0, 5).map((l) => (
+              <div
+                key={l.id}
+                className="p-3.5 rounded-xl bg-secondary/70 border border-border hover:border-saffron/40 transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <p className="text-sm font-semibold text-text-primary truncate">
+                      {l.name || l.phone || 'Buyer'}
+                    </p>
+                    <Badge score={l.lead_score} />
+                    {l.agent_name && (
+                      <span className="text-[11px] px-2 py-0.5 rounded bg-card border border-border text-text-secondary">
+                        Agent: {l.agent_name}
+                      </span>
+                    )}
+                    <span className="text-[11px] text-text-muted">
+                      {timeAgo(l.handoff_at || l.last_inbound_at || l.created_at)}
+                    </span>
+                  </div>
+                  <p className="text-xs text-saffron mt-1 truncate">
+                    {l.handoff_reason || 'Paused for human follow-up'}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-1.5 flex-shrink-0">
+                  {l.phone && (
+                    <>
+                      <a
+                        href={`https://wa.me/${l.phone.replace(/[^0-9]/g, '')}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="p-2 rounded-lg bg-green-500/10 hover:bg-green-500/20 text-green-400 border border-green-500/20 transition-colors"
+                        title="WhatsApp Buyer"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5" />
+                      </a>
+                      <a
+                        href={`tel:${l.phone}`}
+                        className="p-2 rounded-lg bg-accent/10 hover:bg-accent/20 text-accent border border-accent/20 transition-colors"
+                        title="Call Buyer"
+                      >
+                        <Phone className="w-3.5 h-3.5" />
+                      </a>
+                    </>
+                  )}
+                  <Link
+                    href={`/dashboard/leads/${l.id}`}
+                    className="px-2.5 py-1.5 text-xs font-medium rounded-lg bg-secondary hover:bg-card text-text-secondary hover:text-text-primary border border-border transition-colors"
+                  >
+                    Chat
+                  </Link>
+                  <button
+                    onClick={() => handleResumeLeadBot(l.id)}
+                    disabled={resumingLeadId === l.id}
+                    className="px-2.5 py-1.5 text-xs font-medium rounded-lg bg-accent/15 hover:bg-accent/25 text-accent border border-accent/30 transition-colors disabled:opacity-50"
+                  >
+                    {resumingLeadId === l.id ? 'Resuming...' : 'Resume AI'}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* 4. TWO-COLUMN EXECUTIVE FOCUS SECTIONS */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

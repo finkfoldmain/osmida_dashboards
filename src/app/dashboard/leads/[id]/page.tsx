@@ -64,11 +64,13 @@ const APPROVED_TEMPLATES = [
 export default function LeadDetailPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
-  const { session } = useAuth();
+  const { session, userRole } = useAuth();
 
   const [lead, setLead] = useState<Lead | null>(null);
   const [conversation, setConversation] = useState<ChatMessage[]>([]);
   const [visits, setVisits] = useState<SiteVisit[]>([]);
+  const [agentsList, setAgentsList] = useState<{ id: string; name: string }[]>([]);
+  const [agentUpdating, setAgentUpdating] = useState(false);
   const [loading, setLoading] = useState(true);
   const [phoneRevealed, setPhoneRevealed] = useState(false);
   const [stageUpdating, setStageUpdating] = useState(false);
@@ -89,55 +91,112 @@ export default function LeadDetailPage() {
     scrollToBottom();
   }, [conversation]);
 
+  function parseChatHistoryRow(c: any): ChatMessage {
+    let msgObj: any = {};
+    try {
+      msgObj = typeof c.message === 'string' ? JSON.parse(c.message) : (c.message || {});
+    } catch {
+      msgObj = { content: String(c.message || '') };
+    }
+
+    const isHumanMsg =
+      msgObj?.type === 'human' ||
+      msgObj?.role === 'user' ||
+      msgObj?.sender_type === 'buyer';
+
+    let rawContent =
+      msgObj?.content ??
+      msgObj?.data?.content ??
+      msgObj?.text ??
+      '';
+
+    if (typeof rawContent === 'string' && rawContent.trim().startsWith('{')) {
+      try {
+        const inner = JSON.parse(rawContent);
+        if (typeof inner?.reply === 'string' && inner.reply.trim()) {
+          rawContent = inner.reply.trim();
+        }
+      } catch {}
+    }
+
+    return {
+      role: isHumanMsg ? 'user' : 'assistant',
+      content: String(rawContent || ''),
+      sender_type: msgObj?.sender_type || (isHumanMsg ? 'buyer' : 'ai_bot'),
+      timestamp: c.created_at || new Date().toISOString(),
+    };
+  }
+
   // Fetch lead data
   useEffect(() => {
     async function fetchLead() {
-      const [leadRes, convoRes, visitsRes, chatHistoryRes] = await Promise.all([
+      const [leadRes, visitsRes] = await Promise.all([
         supabase
           .from('re_buyer_leads')
           .select('*, re_agents(name)')
           .eq('id', id)
           .single(),
         supabase
-          .from('re_lead_conversations')
-          .select('context, last_message_at')
-          .eq('lead_id', id)
-          .maybeSingle(),
-        supabase
           .from('re_site_visits')
           .select('*, re_buyer_leads(name), re_properties(title), re_agents(name)')
           .eq('lead_id', id)
           .order('scheduled_at', { ascending: false }),
-        supabase
-          .from('osmida_chat_history')
-          .select('*')
-          .eq('session_id', id)
-          .order('created_at', { ascending: true }),
       ]);
 
+      let loadedLead: Lead | null = null;
       if (leadRes.data) {
         const l = leadRes.data as Record<string, unknown>;
-        setLead({
+        loadedLead = {
           ...l,
           agent_name: (l.re_agents as Record<string, string> | null)?.name ?? undefined,
-        } as Lead);
+        } as Lead;
+        setLead(loadedLead);
       }
 
-      let msgs: ChatMessage[] = [];
-      if (convoRes.data?.context && Array.isArray(convoRes.data.context) && convoRes.data.context.length > 0) {
-        msgs = convoRes.data.context;
-      } else if (chatHistoryRes.data && chatHistoryRes.data.length > 0) {
-        msgs = chatHistoryRes.data.map((c: any) => {
-          const msgObj = typeof c.message === 'string' ? JSON.parse(c.message) : c.message;
-          return {
-            role: msgObj?.role || (msgObj?.sender_type === 'buyer' ? 'user' : 'assistant'),
-            content: msgObj?.content || msgObj?.text || '',
-            sender_type: msgObj?.sender_type || (msgObj?.role === 'user' ? 'buyer' : 'ai_bot'),
-            timestamp: c.created_at,
-          };
-        });
+      // Build all possible session_id keys (lead UUID + n8n's "client_id:wa_from" format)
+      const sessionKeys: string[] = [id];
+      if (loadedLead?.client_id && loadedLead?.phone) {
+        const digits = loadedLead.phone.replace(/\D/g, '');
+        sessionKeys.push(`${loadedLead.client_id}:${loadedLead.phone}`);
+        if (digits) {
+          sessionKeys.push(`${loadedLead.client_id}:${digits}`);
+          sessionKeys.push(`${loadedLead.client_id}:+${digits}`);
+        }
       }
-      setConversation(msgs);
+
+      const { data: chatHistoryData } = await supabase
+        .from('osmida_chat_history')
+        .select('*')
+        .in('session_id', Array.from(new Set(sessionKeys)))
+        .order('created_at', { ascending: true });
+
+      if (chatHistoryData && chatHistoryData.length > 0) {
+        setConversation(chatHistoryData.map(parseChatHistoryRow).filter((m) => m.content.trim().length > 0));
+      } else if (loadedLead?.client_id && loadedLead?.phone) {
+        // Fallback: check osmida_message_log if chat_history is empty
+        const digits = loadedLead.phone.replace(/\D/g, '');
+        const { data: msgLogs } = await supabase
+          .from('osmida_message_log')
+          .select('direction, body, created_at')
+          .eq('client_id', loadedLead.client_id)
+          .in('phone', Array.from(new Set([loadedLead.phone, digits, `+${digits}`])))
+          .order('created_at', { ascending: true });
+
+        if (msgLogs && msgLogs.length > 0) {
+          setConversation(
+            msgLogs
+              .filter((m: any) => m.body)
+              .map((m: any) => ({
+                role: m.direction === 'in' ? 'user' : 'assistant',
+                content: m.body,
+                sender_type: m.direction === 'in' ? 'buyer' : 'ai_bot',
+                timestamp: m.created_at,
+              }))
+          );
+        } else {
+          setConversation([]);
+        }
+      }
 
       if (visitsRes.data) {
         setVisits(
@@ -155,36 +214,61 @@ export default function LeadDetailPage() {
     fetchLead();
   }, [id]);
 
+  // Fetch active sales agents for Owner / Manager lead reassignment
+  useEffect(() => {
+    if (!lead?.client_id || userRole === 'agent') return;
+    supabase
+      .from('re_agents')
+      .select('id, name')
+      .eq('client_id', lead.client_id)
+      .eq('active', true)
+      .order('name')
+      .then(({ data }) => {
+        if (data) setAgentsList(data);
+      });
+  }, [lead?.client_id, userRole]);
+
+  async function reassignAgent(newAgentId: string) {
+    if (!lead) return;
+    setAgentUpdating(true);
+    setMessageError(null);
+    const targetId = newAgentId || null;
+    const { error } = await supabase
+      .from('re_buyer_leads')
+      .update({ agent_id: targetId })
+      .eq('id', lead.id);
+
+    if (error) {
+      setMessageError(`Could not reassign agent: ${error.message}`);
+    } else {
+      const matched = agentsList.find((a) => a.id === targetId);
+      setLead({ ...lead, agent_id: targetId, agent_name: matched?.name || undefined });
+      await logAuditEvent({
+        action: 'lead_reassigned',
+        entityType: 'lead',
+        entityId: lead.id,
+        clientId: lead.client_id,
+        metadata: { old_agent_id: lead.agent_id, new_agent_id: targetId },
+      });
+    }
+    setAgentUpdating(false);
+  }
+
   // Realtime subscription for incoming WhatsApp messages and status changes
   useEffect(() => {
     if (!id) return;
-    const channel = supabase
+    const digits = lead?.phone ? lead.phone.replace(/\D/g, '') : '';
+    const n8nSessionKey = lead?.client_id && digits ? `${lead.client_id}:${digits}` : null;
+
+    let channel = supabase
       .channel(`lead-convo-live-${id}`)
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 're_lead_conversations', filter: `lead_id=eq.${id}` },
-        (payload) => {
-          if (payload.new && (payload.new as any).context) {
-            setConversation((payload.new as any).context);
-          }
-        }
-      )
       .on(
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'osmida_chat_history', filter: `session_id=eq.${id}` },
         (payload) => {
           if (payload.new) {
-            const c = payload.new as any;
-            const msgObj = typeof c.message === 'string' ? JSON.parse(c.message) : c.message;
-            setConversation((prev) => [
-              ...prev,
-              {
-                role: (msgObj?.role || (msgObj?.sender_type === 'buyer' ? 'user' : 'assistant')) as 'user' | 'assistant',
-                content: msgObj?.content || msgObj?.text || '',
-                sender_type: msgObj?.sender_type || (msgObj?.role === 'user' ? 'buyer' : 'ai_bot'),
-                timestamp: c.created_at || new Date().toISOString(),
-              },
-            ]);
+            const parsed = parseChatHistoryRow(payload.new);
+            if (parsed.content.trim()) setConversation((prev) => [...prev, parsed]);
           }
         }
       )
@@ -196,13 +280,27 @@ export default function LeadDetailPage() {
             setLead((prev) => (prev ? { ...prev, ...(payload.new as any) } : (payload.new as any)));
           }
         }
-      )
-      .subscribe();
+      );
+
+    if (n8nSessionKey) {
+      channel = channel.on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'osmida_chat_history', filter: `session_id=eq.${n8nSessionKey}` },
+        (payload) => {
+          if (payload.new) {
+            const parsed = parseChatHistoryRow(payload.new);
+            if (parsed.content.trim()) setConversation((prev) => [...prev, parsed]);
+          }
+        }
+      );
+    }
+
+    channel.subscribe();
 
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [id]);
+  }, [id, lead?.client_id, lead?.phone]);
 
   // Meta 24-Hour Customer Care Window calculation
   const metaWindow = useMemo(() => {
@@ -255,24 +353,35 @@ export default function LeadDetailPage() {
   async function toggleBot() {
     if (!lead) return;
     setBotToggling(true);
+    setMessageError(null);
     const newPaused = !lead.bot_paused;
+    const pausedUntil = newPaused
+      ? new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
+      : null;
+
     const { error } = await supabase
       .from('re_buyer_leads')
       .update({
         bot_paused: newPaused,
+        bot_paused_until: pausedUntil,
         handoff_reason: newPaused ? 'Human agent took over from dashboard' : null,
         handoff_at: newPaused ? new Date().toISOString() : null,
       })
       .eq('id', lead.id);
 
-    if (!error) {
+    if (error) {
+      setMessageError(`Could not ${newPaused ? 'pause' : 'resume'} AI bot: ${error.message}`);
+    } else {
       setLead({ ...lead, bot_paused: newPaused });
       await logAuditEvent({
         action: newPaused ? 'bot_paused' : 'bot_resumed',
         entityType: 'lead',
         entityId: lead.id,
         clientId: lead.client_id,
-        metadata: { reason: newPaused ? 'Manual human takeover' : 'Resumed AI bot' },
+        metadata: {
+          reason: newPaused ? 'Manual human takeover' : 'Resumed AI bot',
+          bot_paused_until: pausedUntil,
+        },
       });
     }
     setBotToggling(false);
@@ -444,6 +553,26 @@ export default function LeadDetailPage() {
                 <option value="lost">Lost / Unresponsive</option>
               </select>
             </div>
+
+            {/* Reassign Sales Agent (Owner / Manager / Admin) */}
+            {userRole !== 'agent' && (
+              <div className="mt-4 pt-4 border-t border-border">
+                <label className="text-xs text-text-muted block mb-1 font-semibold uppercase tracking-wider">Assigned Sales Agent</label>
+                <select
+                  value={lead.agent_id || ''}
+                  onChange={(e) => reassignAgent(e.target.value)}
+                  disabled={agentUpdating}
+                  className="w-full bg-secondary border border-border rounded-lg px-3 py-2 text-xs sm:text-sm text-text-primary focus:outline-none focus:border-accent disabled:opacity-50 cursor-pointer"
+                >
+                  <option value="">Unassigned (Auto Round-Robin)</option>
+                  {agentsList.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             {/* AI Bot Takeover Control */}
             <div className="mt-4 pt-4 border-t border-border">
