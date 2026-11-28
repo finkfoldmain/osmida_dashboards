@@ -19,13 +19,13 @@ export async function GET(req: NextRequest) {
     // 1. Get all clients from osmida_clients (fallback to ff_clients or anonDb)
     let clientsRes = await db
       .from('osmida_clients')
-      .select('id, name, city, active, ai_bot_active, whatsapp_phone_number_id, waba_access_token, openai_api_key, created_at')
+      .select('id, name, city, active, ai_bot_active, whatsapp_phone_number_id, waba_access_token, openai_api_key, plan_name, monthly_fee, billing_status, renewal_date, created_at')
       .order('created_at', { ascending: false });
 
     if (!clientsRes.data || clientsRes.data.length === 0) {
       const anonRes = await anonDb
         .from('osmida_clients')
-        .select('id, name, city, active, ai_bot_active, whatsapp_phone_number_id, waba_access_token, openai_api_key, created_at')
+        .select('id, name, city, active, ai_bot_active, whatsapp_phone_number_id, waba_access_token, openai_api_key, plan_name, monthly_fee, billing_status, renewal_date, created_at')
         .order('created_at', { ascending: false });
       if (anonRes.data && anonRes.data.length > 0) {
         clientsRes = anonRes;
@@ -116,6 +116,10 @@ export async function GET(req: NextRequest) {
       whatsapp_phone_number_id: c.whatsapp_phone_number_id,
       created_at: c.created_at,
       ai_bot_active: c.ai_bot_active !== false,
+      plan_name: c.plan_name || 'growth',
+      monthly_fee: Number(c.monthly_fee) || 0,
+      billing_status: c.billing_status || 'active',
+      renewal_date: c.renewal_date || null,
       has_waba_token: secretMap.get(c.id)?.has_waba || !!c.waba_access_token,
       has_openai_key: secretMap.get(c.id)?.has_openai || !!c.openai_api_key,
       msgs_30d: countBy(msgs30dRes.data, c.id),
@@ -151,6 +155,10 @@ export async function GET(req: NextRequest) {
     const totals = {
       total_clients: clients.length,
       active_clients: clients.filter((c) => c.active).length,
+      total_mrr: enriched
+        .filter((c) => c.active && c.billing_status !== 'suspended')
+        .reduce((sum, c) => sum + (Number(c.monthly_fee) || 0), 0),
+      overdue_clients: enriched.filter((c) => c.billing_status === 'overdue').length,
       total_leads: leadCounts?.length ?? 0,
       total_hot_leads: hotLeads?.length ?? 0,
       total_visits: visitCounts?.length ?? 0,

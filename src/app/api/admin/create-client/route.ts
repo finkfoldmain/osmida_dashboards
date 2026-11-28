@@ -23,6 +23,10 @@ export async function POST(req: NextRequest) {
     wabaAccessToken,
     openaiApiKey,
     escalationPhone,
+    planName = 'growth',
+    monthlyFee = 0,
+    billingStatus = 'active',
+    renewalDate,
     userRole = 'owner',
     agents = [],     // [{ name: string }]
     properties = [], // [{ title: string, area?: string, bhk_config?: string }]
@@ -49,7 +53,11 @@ export async function POST(req: NextRequest) {
       city: city?.trim() || null,
       whatsapp_phone_number_id: whatsappPhoneNumberId.trim(),
       escalation_phone: escalationPhone?.trim() || null,
-      active: true,
+      plan_name: planName || 'growth',
+      monthly_fee: Number(monthlyFee) || 0,
+      billing_status: billingStatus || 'active',
+      renewal_date: renewalDate || null,
+      active: billingStatus !== 'suspended',
       ai_bot_active: true,
     };
 

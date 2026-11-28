@@ -32,6 +32,10 @@ interface ClientRow {
   city: string | null;
   active: boolean;
   ai_bot_active?: boolean;
+  plan_name?: string;
+  monthly_fee?: number;
+  billing_status?: string;
+  renewal_date?: string | null;
   has_waba_token?: boolean;
   msgs_30d?: number;
   created_at: string;
@@ -48,6 +52,8 @@ interface Totals {
   total_hot_leads: number;
   total_visits: number;
   total_users: number;
+  total_mrr?: number;
+  overdue_clients?: number;
   msgs_30d?: number;
   open_alerts?: number;
 }
@@ -92,6 +98,9 @@ export default function AdminPage() {
   const [wabaAccessToken, setWabaAccessToken] = useState('');
   const [openaiApiKey, setOpenaiApiKey] = useState('');
   const [escalationPhone, setEscalationPhone] = useState('');
+  const [planName, setPlanName] = useState('growth');
+  const [monthlyFee, setMonthlyFee] = useState('');
+  const [billingStatus, setBillingStatus] = useState('active');
   const [clientEmail, setClientEmail] = useState('');
   const [clientPassword, setClientPassword] = useState('');
   const [userRole, setUserRole] = useState('owner');
@@ -172,6 +181,7 @@ export default function AdminPage() {
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session?.access_token}` },
         body: JSON.stringify({
           companyName, city, whatsappPhoneNumberId, wabaAccessToken, openaiApiKey, escalationPhone,
+          planName, monthlyFee: monthlyFee ? Number(monthlyFee) : 0, billingStatus,
           clientEmail, clientPassword, userRole,
           agents: agents.filter((a) => a.name.trim()),
           properties: properties.filter((p) => p.title.trim()),
@@ -260,8 +270,9 @@ export default function AdminPage() {
           ) : (
             <>
               {/* Totals */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
                 <MetricCard label="Total Clients" value={totals?.total_clients ?? 0} icon={Building2} iconColor="text-accent" />
+                <MetricCard label="Monthly MRR" value={`₹${(totals?.total_mrr ?? 0).toLocaleString('en-IN')}`} icon={BarChart3} iconColor="text-success" />
                 <MetricCard label="Total Leads" value={totals?.total_leads ?? 0} icon={Users} iconColor="text-accent" />
                 <MetricCard label="Hot Leads" value={totals?.total_hot_leads ?? 0} icon={Flame} iconColor="text-hot" />
                 <MetricCard label="Site Visits" value={totals?.total_visits ?? 0} icon={CalendarCheck} iconColor="text-purple-400" />
@@ -301,6 +312,7 @@ export default function AdminPage() {
                         <th className="text-center px-4 py-3 text-xs font-medium text-text-muted uppercase tracking-wider hidden md:table-cell">Visits</th>
                         <th className="text-center px-4 py-3 text-xs font-medium text-text-muted uppercase tracking-wider hidden md:table-cell">Msgs (30d)</th>
                         <th className="text-center px-4 py-3 text-xs font-medium text-text-muted uppercase tracking-wider hidden lg:table-cell">WABA / Bot</th>
+                        <th className="text-center px-4 py-3 text-xs font-medium text-text-muted uppercase tracking-wider hidden xl:table-cell">Plan &amp; Billing</th>
                         <th className="text-center px-4 py-3 text-xs font-medium text-text-muted uppercase tracking-wider">Status</th>
                         <th className="text-center px-4 py-3 text-xs font-medium text-text-muted uppercase tracking-wider"></th>
                       </tr>
@@ -351,6 +363,16 @@ export default function AdminPage() {
                                 {c.ai_bot_active !== false ? 'AI Live' : 'AI Paused'}
                               </span>
                             </div>
+                          </td>
+                          <td className="px-4 py-3 text-center hidden xl:table-cell">
+                            <div className="text-xs font-semibold text-text-primary">
+                              ₹{(c.monthly_fee ?? 0).toLocaleString('en-IN')}/mo
+                            </div>
+                            <span className={`text-[10px] uppercase font-bold ${
+                              c.billing_status === 'overdue' ? 'text-hot' : c.billing_status === 'trial' ? 'text-warm' : 'text-success'
+                            }`}>
+                              {c.plan_name || 'growth'} • {c.billing_status || 'active'}
+                            </span>
                           </td>
                           <td className="px-4 py-3 text-center">
                             <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium ${
@@ -586,6 +608,31 @@ export default function AdminPage() {
                 <input type="password" value={openaiApiKey} onChange={(e) => setOpenaiApiKey(e.target.value)}
                   placeholder="sk-... (optional per-client key)"
                   className="w-full bg-secondary border border-border rounded-lg px-3 py-2 text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:border-accent font-mono" />
+              </div>
+              <div className="grid grid-cols-3 gap-3 sm:col-span-2">
+                <div>
+                  <label className="block text-xs text-text-muted mb-1">Plan Tier</label>
+                  <select value={planName} onChange={(e) => setPlanName(e.target.value)}
+                    className="w-full bg-secondary border border-border rounded-lg px-3 py-2 text-sm text-text-primary">
+                    <option value="starter">Starter</option>
+                    <option value="growth">Growth</option>
+                    <option value="enterprise">Enterprise</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs text-text-muted mb-1">Monthly Fee (₹)</label>
+                  <input type="number" value={monthlyFee} onChange={(e) => setMonthlyFee(e.target.value)} placeholder="15000"
+                    className="w-full bg-secondary border border-border rounded-lg px-3 py-2 text-sm text-text-primary" />
+                </div>
+                <div>
+                  <label className="block text-xs text-text-muted mb-1">Billing Status</label>
+                  <select value={billingStatus} onChange={(e) => setBillingStatus(e.target.value)}
+                    className="w-full bg-secondary border border-border rounded-lg px-3 py-2 text-sm text-text-primary">
+                    <option value="trial">Trial</option>
+                    <option value="active">Paid / Active</option>
+                    <option value="overdue">Overdue</option>
+                  </select>
+                </div>
               </div>
             </div>
           </div>

@@ -99,6 +99,15 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ cl
     if (body.whatsapp_phone_number_id !== undefined) updates.whatsapp_phone_number_id = body.whatsapp_phone_number_id.trim();
     if (body.ai_bot_active !== undefined) updates.ai_bot_active = body.ai_bot_active;
     if (body.escalation_phone !== undefined) updates.escalation_phone = body.escalation_phone?.trim() || null;
+    if (body.plan_name !== undefined) updates.plan_name = body.plan_name;
+    if (body.monthly_fee !== undefined) updates.monthly_fee = Number(body.monthly_fee) || 0;
+    if (body.billing_status !== undefined) {
+      updates.billing_status = body.billing_status;
+      if (body.billing_status === 'suspended') {
+        updates.active = false;
+      }
+    }
+    if (body.renewal_date !== undefined) updates.renewal_date = body.renewal_date || null;
 
     if (Object.keys(updates).length > 0) {
       const { error: err1 } = await db.from('osmida_clients').update(updates).eq('id', clientId);

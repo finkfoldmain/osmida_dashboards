@@ -22,6 +22,10 @@ interface ClientData {
     created_at: string;
     whatsapp_phone_number_id: string;
     escalation_phone?: string | null;
+    plan_name?: string | null;
+    monthly_fee?: number | null;
+    billing_status?: string | null;
+    renewal_date?: string | null;
     has_waba_token?: boolean;
     has_openai_key?: boolean;
   };
@@ -67,6 +71,9 @@ export default function AdminClientView() {
   const [editEscalationPhone, setEditEscalationPhone] = useState('');
   const [editWabaToken, setEditWabaToken] = useState('');
   const [editOpenaiKey, setEditOpenaiKey] = useState('');
+  const [editPlanName, setEditPlanName] = useState('growth');
+  const [editMonthlyFee, setEditMonthlyFee] = useState('');
+  const [editBillingStatus, setEditBillingStatus] = useState('active');
   const [newPassword, setNewPassword] = useState('');
   const [testingWa, setTestingWa] = useState(false);
 
@@ -147,6 +154,9 @@ export default function AdminClientView() {
     setEditEscalationPhone(client.escalation_phone || '');
     setEditWabaToken('');
     setEditOpenaiKey('');
+    setEditPlanName(client.plan_name || 'growth');
+    setEditMonthlyFee(String(client.monthly_fee ?? 0));
+    setEditBillingStatus(client.billing_status || 'active');
     setNewPassword('');
     setActionMsg(null);
     setShowEditModal(true);
@@ -161,6 +171,9 @@ export default function AdminClientView() {
         city: editCity,
         whatsapp_phone_number_id: editWhatsapp,
         escalation_phone: editEscalationPhone,
+        plan_name: editPlanName,
+        monthly_fee: Number(editMonthlyFee) || 0,
+        billing_status: editBillingStatus,
       };
       if (editWabaToken.trim()) body.waba_access_token = editWabaToken.trim();
       if (editOpenaiKey.trim()) body.openai_api_key = editOpenaiKey.trim();
@@ -425,6 +438,11 @@ export default function AdminClientView() {
             <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium ${client.has_openai_key ? 'bg-accent/15 text-accent' : 'bg-secondary text-text-muted'}`}>
               {client.has_openai_key ? 'OpenAI Key: Configured' : 'OpenAI Key: Default'}
             </span>
+            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase ${
+              client.billing_status === 'overdue' ? 'bg-hot/15 text-hot' : client.billing_status === 'trial' ? 'bg-warm/15 text-warm' : 'bg-success/15 text-success'
+            }`}>
+              {client.plan_name || 'growth'} • ₹{(client.monthly_fee ?? 0).toLocaleString('en-IN')}/mo ({client.billing_status || 'active'})
+            </span>
           </div>
         </div>
         <div className="flex items-center gap-2 mt-4 sm:mt-0 flex-wrap">
@@ -535,6 +553,32 @@ export default function AdminClientView() {
                 <label className="block text-xs text-text-muted mb-1">Rotate OpenAI API Key <span className="text-text-muted">(leave blank to keep)</span></label>
                 <input type="password" value={editOpenaiKey} onChange={(e) => setEditOpenaiKey(e.target.value)} placeholder="sk-... (write-only vault)"
                   className="w-full bg-secondary border border-border rounded-lg px-3 py-2 text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:border-accent font-mono" />
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-xs text-text-muted mb-1">Plan</label>
+                  <select value={editPlanName} onChange={(e) => setEditPlanName(e.target.value)}
+                    className="w-full bg-secondary border border-border rounded-lg px-2 py-2 text-xs text-text-primary">
+                    <option value="starter">Starter</option>
+                    <option value="growth">Growth</option>
+                    <option value="enterprise">Enterprise</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs text-text-muted mb-1">Fee (₹/mo)</label>
+                  <input type="number" value={editMonthlyFee} onChange={(e) => setEditMonthlyFee(e.target.value)}
+                    className="w-full bg-secondary border border-border rounded-lg px-2 py-2 text-xs text-text-primary" />
+                </div>
+                <div>
+                  <label className="block text-xs text-text-muted mb-1">Billing</label>
+                  <select value={editBillingStatus} onChange={(e) => setEditBillingStatus(e.target.value)}
+                    className="w-full bg-secondary border border-border rounded-lg px-2 py-2 text-xs text-text-primary">
+                    <option value="trial">Trial</option>
+                    <option value="active">Active</option>
+                    <option value="overdue">Overdue</option>
+                    <option value="suspended">Suspended</option>
+                  </select>
+                </div>
               </div>
               <div>
                 <label className="block text-xs text-text-muted mb-1 flex items-center gap-1">
