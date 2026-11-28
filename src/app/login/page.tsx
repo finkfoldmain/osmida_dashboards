@@ -213,15 +213,6 @@ export default function LoginPage() {
           )}
         </div>
 
-        <div className="mt-4 text-center">
-          <Link
-            href="/admin/login"
-            className="text-xs text-text-muted hover:text-text-secondary transition-colors"
-          >
-            Osmida AI Administrator? Sign in to Admin Portal →
-          </Link>
-        </div>
-
         <p className="text-center text-xs text-text-muted mt-6">
           © {new Date().getFullYear()} Osmida AI. All rights reserved.
         </p>
