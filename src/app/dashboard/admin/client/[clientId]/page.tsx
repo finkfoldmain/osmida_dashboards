@@ -3,6 +3,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
+import { supabase } from '@/lib/supabase';
 import MetricCard from '@/components/MetricCard';
 import Badge from '@/components/Badge';
 import { maskPhone, formatBudgetRange, timeAgo, formatDateTime } from '@/lib/format';
@@ -32,7 +33,7 @@ interface ClientData {
     purpose: string | null; timeline: string | null; bot_paused: boolean; opted_out: boolean;
     agent_name: string | null;
   }>;
-  agents: Array<{ id: string; name: string }>;
+  agents: Array<{ id: string; name: string; phone?: string | null; whatsapp_number?: string | null; agency_name?: string | null; city?: string | null }>;
   properties: Array<{ id: string; title: string; area: string | null; bhk_config: string | null; property_type?: string | null; status?: string | null }>;
   visits: Array<{
     id: string; scheduled_at: string; status: string; notes: string | null;
@@ -86,6 +87,16 @@ export default function AdminClientView() {
   const [propConfig, setPropConfig] = useState('');
   const [propPriceMin, setPropPriceMin] = useState('');
   const [propPriceMax, setPropPriceMax] = useState('');
+  const [propPhotos, setPropPhotos] = useState('');
+  const [propBrochure, setPropBrochure] = useState('');
+  const [uploadingMedia, setUploadingMedia] = useState(false);
+
+  // Edit Agent Modal
+  const [editingAgent, setEditingAgent] = useState<ClientData['agents'][number] | null>(null);
+  const [editAgentName, setEditAgentName] = useState('');
+  const [editAgentPhone, setEditAgentPhone] = useState('');
+  const [editAgentWhatsapp, setEditAgentWhatsapp] = useState('');
+  const [editAgentCity, setEditAgentCity] = useState('');
   const [saving, setSaving] = useState(false);
   const [actionMsg, setActionMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
@@ -309,6 +320,8 @@ export default function AdminClientView() {
           bhk_config: propConfig || undefined,
           price_min: propPriceMin ? Number(propPriceMin) : undefined,
           price_max: propPriceMax ? Number(propPriceMax) : undefined,
+          photo_urls: propPhotos.split(/[\n,]/).map((u) => u.trim()).filter(Boolean),
+          brochure_url: propBrochure.trim() || undefined,
           status: 'available',
         }),
       });
@@ -316,10 +329,39 @@ export default function AdminClientView() {
       if (!res.ok) throw new Error(json.error || 'Failed to add property');
       setActionMsg({ type: 'success', text: `Added venture: ${propTitle}` });
       setShowAddPropModal(false);
-      setPropTitle(''); setPropArea(''); setPropConfig(''); setPropPriceMin(''); setPropPriceMax('');
+      setPropTitle(''); setPropArea(''); setPropConfig(''); setPropPriceMin(''); setPropPriceMax(''); setPropPhotos(''); setPropBrochure('');
       fetchData();
     } catch (err) {
       setActionMsg({ type: 'error', text: err instanceof Error ? err.message : 'Failed to add property' });
+    }
+    setSaving(false);
+  }
+
+  async function handleSaveEditAgent(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingAgent) return;
+    setSaving(true);
+    setActionMsg(null);
+    try {
+      const res = await fetch(`/api/client/team?clientId=${clientId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session?.access_token}` },
+        body: JSON.stringify({
+          action: 'update_agent',
+          agentId: editingAgent.id,
+          name: editAgentName,
+          phone: editAgentPhone,
+          whatsappNumber: editAgentWhatsapp,
+          city: editAgentCity,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to update agent');
+      setActionMsg({ type: 'success', text: `Updated agent: ${editAgentName}` });
+      setEditingAgent(null);
+      fetchData();
+    } catch (err) {
+      setActionMsg({ type: 'error', text: err instanceof Error ? err.message : 'Failed to update agent' });
     }
     setSaving(false);
   }
@@ -725,11 +767,28 @@ export default function AdminClientView() {
                   const agentLeads = leads.filter(l => l.agent_name === a.name).length;
                   const agentHot = leads.filter(l => l.agent_name === a.name && l.lead_score === 'hot').length;
                   return (
-                    <div key={a.id} className="flex items-center justify-between p-3 bg-secondary rounded-lg">
-                      <span className="text-sm text-text-primary font-medium">{a.name}</span>
-                      <div className="flex items-center gap-3 text-xs">
+                    <div key={a.id} className="flex items-center justify-between p-3 bg-secondary rounded-lg gap-2">
+                      <div className="min-w-0">
+                        <span className="text-sm text-text-primary font-medium block truncate">{a.name}</span>
+                        <span className="text-[11px] text-text-muted">{a.phone || 'No phone'} {a.whatsapp_number ? `• WA: ${a.whatsapp_number}` : ''}</span>
+                      </div>
+                      <div className="flex items-center gap-2 text-xs shrink-0">
                         <span className="text-text-muted">{agentLeads} leads</span>
                         {agentHot > 0 && <span className="text-hot font-medium">{agentHot} hot</span>}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingAgent(a);
+                            setEditAgentName(a.name || '');
+                            setEditAgentPhone(a.phone || '');
+                            setEditAgentWhatsapp(a.whatsapp_number || '');
+                            setEditAgentCity(a.city || '');
+                          }}
+                          className="p-1.5 rounded-lg text-text-muted hover:text-accent hover:bg-accent/10 cursor-pointer"
+                          title="Edit agent phone & WhatsApp"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
                       </div>
                     </div>
                   );
@@ -943,12 +1002,98 @@ export default function AdminClientView() {
                     className="w-full bg-secondary border border-border rounded-lg px-3 py-2 text-sm text-text-primary" />
                 </div>
               </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs text-text-muted mb-1">Upload Photo (&lt;=5MB)</label>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    disabled={uploadingMedia}
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      if (!file || file.size > 5 * 1024 * 1024) return;
+                      setUploadingMedia(true);
+                      const path = `${clientId}/photos/${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+                      const { error } = await supabase.storage.from('property-media').upload(path, file);
+                      if (!error) {
+                        const { data: pub } = supabase.storage.from('property-media').getPublicUrl(path);
+                        setPropPhotos((prev) => (prev ? `${prev}, ${pub.publicUrl}` : pub.publicUrl));
+                      }
+                      setUploadingMedia(false);
+                    }}
+                    className="w-full text-[11px] text-text-muted"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-text-muted mb-1">Upload Brochure PDF (&lt;=15MB)</label>
+                  <input
+                    type="file"
+                    accept="application/pdf"
+                    disabled={uploadingMedia}
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      if (!file || file.size > 15 * 1024 * 1024) return;
+                      setUploadingMedia(true);
+                      const path = `${clientId}/brochures/${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+                      const { error } = await supabase.storage.from('property-media').upload(path, file);
+                      if (!error) {
+                        const { data: pub } = supabase.storage.from('property-media').getPublicUrl(path);
+                        setPropBrochure(pub.publicUrl);
+                      }
+                      setUploadingMedia(false);
+                    }}
+                    className="w-full text-[11px] text-text-muted"
+                  />
+                </div>
+              </div>
+            </div>
+            <div className="flex gap-2 pt-2">
+              <button type="submit" disabled={saving || uploadingMedia} className="flex-1 bg-accent hover:bg-accent/90 text-white py-2 rounded-lg text-sm font-semibold disabled:opacity-50">
+                {saving ? 'Saving...' : uploadingMedia ? 'Uploading...' : 'Add Property'}
+              </button>
+              <button type="button" onClick={() => setShowAddPropModal(false)} className="px-4 py-2 bg-secondary border border-border rounded-lg text-sm text-text-secondary">
+                Cancel
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Edit Sales Agent Modal */}
+      {editingAgent && (
+        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center px-4" onClick={() => setEditingAgent(null)}>
+          <form onSubmit={handleSaveEditAgent} className="bg-card border border-border rounded-xl p-6 w-full max-w-md space-y-4" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-text-primary">Edit Sales Agent — {editingAgent.name}</h3>
+              <button type="button" onClick={() => setEditingAgent(null)} className="text-text-muted hover:text-text-primary"><X className="w-5 h-5" /></button>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs text-text-muted mb-1">Full Name *</label>
+                <input type="text" required value={editAgentName} onChange={(e) => setEditAgentName(e.target.value)}
+                  className="w-full bg-secondary border border-border rounded-lg px-3 py-2 text-sm text-text-primary" />
+              </div>
+              <div>
+                <label className="block text-xs text-text-muted mb-1">Calling Phone *</label>
+                <input type="tel" required value={editAgentPhone} onChange={(e) => setEditAgentPhone(e.target.value)}
+                  className="w-full bg-secondary border border-border rounded-lg px-3 py-2 text-sm text-text-primary" />
+              </div>
+              <div>
+                <label className="block text-xs text-text-muted mb-1">WhatsApp Alert Number</label>
+                <input type="tel" value={editAgentWhatsapp} onChange={(e) => setEditAgentWhatsapp(e.target.value)} placeholder="Same as calling phone"
+                  className="w-full bg-secondary border border-border rounded-lg px-3 py-2 text-sm text-text-primary" />
+              </div>
+              <div>
+                <label className="block text-xs text-text-muted mb-1">City</label>
+                <input type="text" value={editAgentCity} onChange={(e) => setEditAgentCity(e.target.value)}
+                  className="w-full bg-secondary border border-border rounded-lg px-3 py-2 text-sm text-text-primary" />
+              </div>
             </div>
             <div className="flex gap-2 pt-2">
               <button type="submit" disabled={saving} className="flex-1 bg-accent hover:bg-accent/90 text-white py-2 rounded-lg text-sm font-semibold disabled:opacity-50">
-                {saving ? 'Saving...' : 'Add Property'}
+                {saving ? 'Saving...' : 'Save Agent'}
               </button>
-              <button type="button" onClick={() => setShowAddPropModal(false)} className="px-4 py-2 bg-secondary border border-border rounded-lg text-sm text-text-secondary">
+              <button type="button" onClick={() => setEditingAgent(null)} className="px-4 py-2 bg-secondary border border-border rounded-lg text-sm text-text-secondary">
                 Cancel
               </button>
             </div>

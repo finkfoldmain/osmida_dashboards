@@ -86,11 +86,12 @@ export async function GET(req: NextRequest) {
 
     // 6. Secrets health, 30-day message volume, and system alerts
     const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
-    const [secretsRes, msgs30dRes, failedMsgsRes, auditAlertsRes] = await Promise.all([
+    const [secretsRes, msgs30dRes, failedMsgsRes, auditAlertsRes, allAuditRes] = await Promise.all([
       db.from('osmida_client_secrets').select('client_id, waba_access_token, openai_api_key'),
       db.from('osmida_message_log').select('client_id').gte('created_at', thirtyDaysAgo),
       db.from('osmida_message_log').select('id, client_id, phone, msg_type, error, created_at').eq('status', 'failed').order('created_at', { ascending: false }).limit(20),
       db.from('re_audit_log').select('id, workflow_name, event, payload, status, created_at').in('status', ['error', 'warning']).order('created_at', { ascending: false }).limit(20),
+      db.from('re_audit_log').select('id, workflow_name, event, payload, status, created_at').order('created_at', { ascending: false }).limit(40),
     ]);
 
     const secretMap = new Map<string, { has_waba: boolean; has_openai: boolean }>();
@@ -158,7 +159,12 @@ export async function GET(req: NextRequest) {
       open_alerts: systemAlerts.length,
     };
 
-    return NextResponse.json({ clients: enriched, totals, alerts: systemAlerts });
+    return NextResponse.json({
+      clients: enriched,
+      totals,
+      alerts: systemAlerts,
+      auditLogs: allAuditRes.data || [],
+    });
   } catch (err: any) {
     console.error('Admin overview API error:', err);
     return NextResponse.json({ error: err.message || 'Unknown error' }, { status: 500 });

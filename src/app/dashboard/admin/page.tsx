@@ -65,12 +65,13 @@ interface SystemAlert {
 export default function AdminPage() {
   const router = useRouter();
   const { isAdmin, session, impersonateClient, isImpersonating, stopImpersonating } = useAuth();
-  const [tab, setTab] = useState<'overview' | 'onboard' | 'alerts'>('overview');
+  const [tab, setTab] = useState<'overview' | 'onboard' | 'alerts' | 'audit'>('overview');
 
   // Overview state
   const [clients, setClients] = useState<ClientRow[]>([]);
   const [totals, setTotals] = useState<Totals | null>(null);
   const [alerts, setAlerts] = useState<SystemAlert[]>([]);
+  const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [overviewLoading, setOverviewLoading] = useState(true);
   const [clientSearch, setClientSearch] = useState('');
   const [clientStatusFilter, setClientStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
@@ -123,6 +124,7 @@ export default function AdminPage() {
       if (overviewData.clients) setClients(overviewData.clients);
       if (overviewData.totals) setTotals(overviewData.totals);
       if (overviewData.alerts) setAlerts(overviewData.alerts);
+      if (overviewData.auditLogs) setAuditLogs(overviewData.auditLogs);
       if (leadsData.leads) setRecentLeads(leadsData.leads);
     } catch {}
     setOverviewLoading(false);
@@ -237,6 +239,14 @@ export default function AdminPage() {
               {alerts.length}
             </span>
           )}
+        </button>
+        <button
+          onClick={() => setTab('audit')}
+          className={`px-4 py-2 text-sm font-medium rounded-md transition-colors ${
+            tab === 'audit' ? 'bg-accent text-white' : 'text-text-secondary hover:text-text-primary'
+          }`}
+        >
+          Admin Audit Log
         </button>
       </div>
 
@@ -370,7 +380,7 @@ export default function AdminPage() {
                               </button>
                               <Link
                                 href={`/dashboard/admin/client/${c.id}`}
-                                className="text-xs text-text-muted hover:text-accent font-medium transition-colors"
+                                className="px-3 py-1.5 rounded-lg bg-secondary border border-border text-xs font-semibold text-text-primary hover:border-accent hover:text-accent transition-colors whitespace-nowrap"
                               >
                                 Manage →
                               </Link>
@@ -479,6 +489,52 @@ export default function AdminPage() {
                     <p className="text-xs text-text-muted break-all">{a.detail}</p>
                   </div>
                   <span className="text-[11px] text-text-muted whitespace-nowrap">{formatDate(a.created_at)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ======================== ADMIN AUDIT LOG TAB ======================== */}
+      {tab === 'audit' && (
+        <div className="bg-card border border-border rounded-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-border flex items-center justify-between">
+            <div>
+              <h3 className="text-sm font-semibold text-text-primary">Platform Activity &amp; Admin Audit Log</h3>
+              <p className="text-xs text-text-muted">Recent admin actions, team changes, and system events (last 40)</p>
+            </div>
+            <button
+              type="button"
+              onClick={fetchOverview}
+              className="px-3 py-1.5 rounded-lg bg-secondary border border-border text-xs text-text-secondary hover:text-text-primary cursor-pointer"
+            >
+              Refresh
+            </button>
+          </div>
+          {auditLogs.length === 0 ? (
+            <div className="py-12 text-center text-text-muted text-xs">No audit events recorded yet.</div>
+          ) : (
+            <div className="divide-y divide-border">
+              {auditLogs.map((log: any) => (
+                <div key={log.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-secondary/40">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-accent/15 text-accent">
+                        {log.event}
+                      </span>
+                      <span className="text-xs text-text-secondary font-mono">{log.workflow_name || 'dashboard'}</span>
+                      {log.status && (
+                        <span className={`px-1.5 py-0.5 rounded text-[10px] ${log.status === 'error' ? 'bg-hot/15 text-hot' : 'bg-secondary text-text-muted'}`}>
+                          {log.status}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-text-muted break-all font-mono">
+                      {typeof log.payload === 'string' ? log.payload : JSON.stringify(log.payload || {}).slice(0, 220)}
+                    </p>
+                  </div>
+                  <span className="text-[11px] text-text-muted whitespace-nowrap">{formatDate(log.created_at)}</span>
                 </div>
               ))}
             </div>

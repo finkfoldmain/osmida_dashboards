@@ -20,7 +20,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ clie
       }),
       db.from('re_buyer_leads').select('id, name, phone, email, lead_score, source, stage, created_at, property_type_interest, preferred_areas, budget_min, budget_max, purpose, timeline, bot_paused, opted_out, agent_id')
         .eq('client_id', clientId).order('created_at', { ascending: false }).limit(100),
-      db.from('re_agents').select('id, name').eq('client_id', clientId),
+      db.from('re_agents').select('id, name, phone, whatsapp_number, agency_name, city').eq('client_id', clientId),
       db.from('re_properties').select('id, title, area, bhk_config, property_type, status, price_min, price_max').eq('client_id', clientId).order('created_at', { ascending: false }),
       db.from('re_site_visits').select('id, lead_id, property_id, agent_id, scheduled_at, status, notes, feedback')
         .eq('client_id', clientId).order('scheduled_at', { ascending: false }).limit(50),
