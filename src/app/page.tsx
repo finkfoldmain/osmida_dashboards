@@ -382,7 +382,13 @@ export default function HomePage() {
               {EMAIL}
             </a>
           </p>
-          <div className="flex gap-5">
+          <div className="flex flex-wrap items-center justify-center gap-5">
+            <Link href="/privacy" className="hover:text-white">
+              Privacy Policy
+            </Link>
+            <Link href="/terms" className="hover:text-white">
+              Terms
+            </Link>
             <a href="https://osmida.com" className="hover:text-white">
               Osmida Hub
             </a>
