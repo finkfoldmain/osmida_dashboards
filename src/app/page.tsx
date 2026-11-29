@@ -2,7 +2,6 @@ import Image from "next/image";
 import Link from "next/link";
 import {
   ArrowRight,
-  BarChart3,
   Bot,
   Building2,
   CalendarCheck,
@@ -16,6 +15,7 @@ import {
 } from "lucide-react";
 import Reveal from "@/components/Reveal";
 import ChatDemo from "@/components/ChatDemo";
+import RoleDashboardShowcase from "@/components/RoleDashboardShowcase";
 
 const WHATSAPP_DEMO =
   "https://wa.me/917981067780?text=Hi%20Osmida%20Ai%2C%20I%20want%20to%20book%20a%20live%20demo%20for%20our%20real%20estate%20projects";
@@ -216,25 +216,9 @@ export default function HomePage() {
             </Reveal>
           </div>
 
-          {/* Animated Builder Dashboard Bar */}
+          {/* Interactive Role-Based Dashboard Preview */}
           <Reveal className="mt-12">
-            <div className={`${card} p-7`}>
-              <p className="mb-4 flex items-center gap-2 font-semibold text-orange-300">
-                <BarChart3 size={18} /> Builder Executive Dashboard: Every Lead &amp; Visit in One View
-              </p>
-              <div className="steps in flex h-28 items-end gap-2">
-                {[35, 55, 42, 72, 64, 86, 96].map((h, i) => (
-                  <div
-                    key={i}
-                    className="bar flex-1 rounded-t-lg bg-gradient-to-t from-teal-600 to-[#ff8a2e]"
-                    style={{ height: `${h}%`, ["--d" as string]: `${i * 120}ms` }}
-                  />
-                ))}
-              </div>
-              <p className="mt-3 text-sm text-teal-100/65">
-                Qualified buyer leads, 24h human takeover controls, and confirmed site visits sync in real time.
-              </p>
-            </div>
+            <RoleDashboardShowcase />
           </Reveal>
         </section>
 
