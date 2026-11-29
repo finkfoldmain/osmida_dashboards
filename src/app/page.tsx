@@ -18,7 +18,7 @@ import Reveal from "@/components/Reveal";
 import ChatDemo from "@/components/ChatDemo";
 
 const WHATSAPP_DEMO =
-  "https://wa.me/919849274708?text=Hi%20Osmida%20Ai%2C%20I%20want%20to%20book%20a%20live%20demo%20for%20our%20real%20estate%20projects";
+  "https://wa.me/917981067780?text=Hi%20Osmida%20Ai%2C%20I%20want%20to%20book%20a%20live%20demo%20for%20our%20real%20estate%20projects";
 const EMAIL = "osmidaindia@gmail.com";
 
 const card = "rounded-3xl border border-white/10 bg-[#0b3532]/80 backdrop-blur-xl";
